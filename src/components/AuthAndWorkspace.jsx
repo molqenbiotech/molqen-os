@@ -127,6 +127,10 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     e.preventDefault();
     setAuthError('');
     setAuthInfo('');
+    if (!/^\d{6}$/.test(password)) {
+      setAuthError('Please enter a valid 6-digit numeric PIN (digits 0–9 only).');
+      return;
+    }
     if (isSignUp && !termsAccepted) {
       setAuthError('Please accept the Terms of Service and acknowledge the Privacy Policy to create your account.');
       return;
@@ -538,35 +542,48 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
 
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
-                    <label style={{ ...modernLabelStyle, marginBottom: 0 }}>Password</label>
+                    <label style={{ ...modernLabelStyle, marginBottom: 0 }}>
+                      {isSignUp ? '6-Digit Numeric Bench PIN' : '6-Digit Numeric Password (PIN)'}
+                    </label>
                     {!isSignUp && (
                       <button
                         type="button"
                         onClick={handleForgotPassword}
                         style={{ background: 'transparent', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: '600', cursor: 'pointer', padding: 0 }}
                       >
-                        Forgot?
+                        Forgot PIN?
                       </button>
                     )}
                   </div>
                   <div style={{ position: 'relative' }}>
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      placeholder="Minimum 6 characters"
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      placeholder="•••••• (6 numeric digits)"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => setPassword(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       required
                       className="auth-input-field"
-                      style={modernInputStyle}
+                      style={{
+                        ...modernInputStyle,
+                        letterSpacing: showPassword ? '0.28em' : '0.35em',
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                        fontWeight: '700'
+                      }}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       style={{ position: 'absolute', right: '10px', top: '10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '13px', color: '#64748b' }}
-                      title={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide PIN' : 'Show PIN'}
                     >
                       {showPassword ? '👁️' : '🔒'}
                     </button>
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
+                    Numbers only (0–9). {isSignUp ? 'You can customize or link it after onboarding.' : 'Fast 6-digit numeric login or use Google Sign-In above.'}
                   </div>
                 </div>
 

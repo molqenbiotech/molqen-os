@@ -40,6 +40,7 @@ import BiologicsStudio from './components/BiologicsStudio';
 import CookieConsent from './components/CookieConsent';
 import CommandPalette from './components/CommandPalette';
 import ShortcutsModal from './components/ShortcutsModal';
+import StudentOnboardingModal from './components/StudentOnboardingModal';
 import Toast from './components/Toast';
 import { showToast } from './utils/toast';
 import {
@@ -247,13 +248,21 @@ export default function App() {
   const [isJoining, setIsJoining] = useState(false);
   const [joinStatusMsg, setJoinStatusMsg] = useState('');
 
-  // Modal State for Locked Institutional Profile
+  // Modal & Profile State for Researcher Identity + Mandatory Onboarding
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showOnboardingEdit, setShowOnboardingEdit] = useState(false);
+  const [showAvatarMenu, setShowAvatarMenu] = useState(false);
+  const [userProfile, setUserProfile] = useState(null);
+  const [profileSyncReady, setProfileSyncReady] = useState(false);
 
   const resetSessionUiState = () => {
     setCurrentLab(null);
     setAvailableLabs([]);
     setPendingRequests([]);
+    setUserProfile(null);
+    setProfileSyncReady(false);
+    setShowOnboardingEdit(false);
+    setShowAvatarMenu(false);
     setActiveTab('dashboard');
     setWorkspaceMode('lab');
     setShowCreateLabModal(false);
@@ -391,6 +400,26 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  // 1b. Real-Time Researcher Profile & Mandatory Onboarding Status (users/{uid})
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    const userDocRef = doc(db, 'users', user.uid);
+    const unsubProfile = onSnapshot(
+      userDocRef,
+      (snap) => {
+        setUserProfile(snap.exists() ? snap.data() : null);
+        setProfileSyncReady(true);
+      },
+      (err) => {
+        console.warn('User profile sync notice:', err);
+        setProfileSyncReady(true);
+      }
+    );
+
+    return () => unsubProfile();
+  }, [user?.uid]);
 
   // 2. Real-time Active User Presence Heartbeat
   useEffect(() => {
@@ -535,7 +564,7 @@ export default function App() {
     };
   }, [user?.uid, user?.email]);
 
-  if (loading) {
+  if (loading || (user && !profileSyncReady)) {
     return (
       <div style={{
         position: 'fixed',
@@ -724,7 +753,23 @@ export default function App() {
     );
   }
 
-  const userInitials = (user.displayName || user.email || 'U')
+  // Mandatory Researcher Onboarding & 6-Digit PIN Gate
+  if (userProfile?.profileCompleted !== true) {
+    return (
+      <StudentOnboardingModal
+        user={user}
+        existingProfile={userProfile}
+        isEditMode={false}
+        onComplete={(savedProfile) => {
+          setUserProfile(savedProfile);
+          showToast('Researcher profile & 6-digit login PIN activated!', { type: 'success', icon: '🧬' });
+        }}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const userInitials = (userProfile?.benchName || userProfile?.fullLegalName || user.displayName || user.email || 'U')
     .split(' ')
     .map((w) => w[0])
     .join('')
@@ -1619,26 +1664,130 @@ export default function App() {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowProfileModal(true);
-                playTactileClick();
-              }}
-              className="tactile-pill-btn"
-              style={{
-                background: '#f8faf9',
-                border: '1px solid #ced4da',
-                borderRadius: '6px',
-                padding: '5px 10px',
-                fontSize: '11px',
-                fontWeight: '600',
-                color: '#343a40',
-                cursor: 'pointer'
-              }}
-            >
-              👤 Profile
-            </button>
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAvatarMenu((prev) => !prev);
+                  playTactileClick();
+                }}
+                className="tactile-pill-btn"
+                title="Researcher Profile & PIN Settings"
+                style={{
+                  background: '#f8faf9',
+                  border: '1px solid #ced4da',
+                  borderRadius: '20px',
+                  padding: '3px 10px 3px 4px',
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  color: '#0f172a',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                <span
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '50%',
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    color: '#ffffff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '10px',
+                    fontWeight: '800'
+                  }}
+                >
+                  {userInitials}
+                </span>
+                <span>Profile</span>
+                <span style={{ fontSize: '9px', color: '#64748b' }}>▾</span>
+              </button>
+
+              {showAvatarMenu && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 8px)',
+                    right: 0,
+                    width: '240px',
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    boxShadow: '0 18px 36px -8px rgba(15, 23, 42, 0.22)',
+                    padding: '6px',
+                    zIndex: 30005,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px'
+                  }}
+                >
+                  <div style={{ padding: '8px 10px', borderBottom: '1px solid #f1f5f9', marginBottom: '4px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: '800', color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {userProfile?.benchName || userProfile?.fullLegalName || user.displayName || 'Researcher'}
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {userProfile?.degreeProgram || 'MOLQEN Scholar'}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAvatarMenu(false);
+                      setShowProfileModal(true);
+                      playTactileClick();
+                    }}
+                    style={avatarMenuItemStyle}
+                  >
+                    <span>🪪</span>
+                    <span>Researcher Profile & PIN</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAvatarMenu(false);
+                      setShowOnboardingEdit(true);
+                      playTactileClick();
+                    }}
+                    style={avatarMenuItemStyle}
+                  >
+                    <span>🔐</span>
+                    <span>Edit Profile & Security PIN</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAvatarMenu(false);
+                      setLegalModalTab('dsar');
+                    }}
+                    style={avatarMenuItemStyle}
+                  >
+                    <span>🛡️</span>
+                    <span>Data Privacy & Rights</span>
+                  </button>
+
+                  <div style={{ borderTop: '1px solid #f1f5f9', marginTop: '4px', paddingTop: '4px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAvatarMenu(false);
+                        handleSignOut();
+                      }}
+                      style={{ ...avatarMenuItemStyle, color: '#dc2626' }}
+                    >
+                      <span>🚪</span>
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -1846,127 +1995,234 @@ export default function App() {
         </div>
       )}
 
-      {/* 5. LOCKED RESEARCHER PROFILE MODAL */}
+      {/* 5. RESEARCHER ID CARD & PROFILE DRAWER */}
       {showProfileModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          width: '100vw',
-          height: '100vh',
-          background: 'rgba(33, 37, 41, 0.45)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 30001,
-          padding: '20px'
-        }}>
-          <div style={{ background: '#ffffff', borderRadius: '16px', padding: '28px', maxWidth: '440px', width: '100%', boxShadow: '0 20px 35px rgba(0,0,0,0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '20px' }}>🏛️</span>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: '#1b4332' }}>
-                    Institutional Profile
-                  </h3>
-                  <span style={{ fontSize: '10px', color: '#6c757d' }}>Official Good Laboratory Practice Record</span>
+        <div
+          onClick={() => setShowProfileModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 30001,
+            padding: '20px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#ffffff',
+              borderRadius: '18px',
+              padding: '24px',
+              maxWidth: '520px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
+            }}
+          >
+            {/* Digital Researcher ID Card Banner */}
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #091e1b 0%, #0f3b33 60%, #065f46 100%)',
+                borderRadius: '14px',
+                padding: '18px 20px',
+                color: '#ffffff',
+                marginBottom: '18px',
+                position: 'relative',
+                border: '1px solid rgba(52, 211, 153, 0.35)'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '48px',
+                      height: '48px',
+                      borderRadius: '12px',
+                      background: 'rgba(16, 185, 129, 0.24)',
+                      border: '1.5px solid #34d399',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '18px',
+                      fontWeight: '800',
+                      color: '#ecfdf5'
+                    }}
+                  >
+                    {userInitials}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.08em', color: '#6ee7b7', fontWeight: '800', textTransform: 'uppercase' }}>
+                      MOLQEN RESEARCHER ID CARD
+                    </div>
+                    <h3 style={{ margin: '2px 0 0 0', fontSize: '17px', fontWeight: '800', color: '#ffffff' }}>
+                      {userProfile?.fullLegalName || user.displayName || 'Authorized Investigator'}
+                    </h3>
+                    <div style={{ fontSize: '11.5px', color: '#cbd5e1' }}>
+                      {userProfile?.degreeProgram || 'Research Scholar'}
+                      {userProfile?.specialization ? ` • ${userProfile.specialization}` : ''}
+                    </div>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(false)}
+                  style={{
+                    background: 'rgba(255,255,255,0.12)',
+                    border: 'none',
+                    color: '#e2e8f0',
+                    borderRadius: '8px',
+                    width: '28px',
+                    height: '28px',
+                    cursor: 'pointer',
+                    fontSize: '13px',
+                    fontWeight: '700'
+                  }}
+                  title="Close"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowProfileModal(false)}
-                className="tactile-close-btn"
-                title="Close"
-              >
-                ✕
-              </button>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
+                <span style={{ fontSize: '10px', fontWeight: '700', padding: '3px 8px', borderRadius: '20px', background: 'rgba(16, 185, 129, 0.22)', color: '#a7f3d0', border: '1px solid rgba(52, 211, 153, 0.4)' }}>
+                  {userProfile?.biosafetyLevel || 'BSL-1'} Clearance
+                </span>
+                <span style={{ fontSize: '10px', fontWeight: '700', padding: '3px 8px', borderRadius: '20px', background: 'rgba(255,255,255,0.12)', color: '#f8fafc' }}>
+                  {isPI ? '🎓 Faculty / PI' : '🔬 Student / Researcher'}
+                </span>
+                <span style={{ fontSize: '10px', fontWeight: '700', padding: '3px 8px', borderRadius: '20px', background: userProfile?.hasNumericPin ? 'rgba(59, 130, 246, 0.25)' : 'rgba(245, 158, 11, 0.25)', color: '#ffffff' }}>
+                  {userProfile?.hasNumericPin ? '🔐 6-Digit Bench PIN Active' : '⚠️ PIN Pending'}
+                </span>
+              </div>
             </div>
 
-            {/* Verified Profile Sheet */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', background: '#f8faf9', padding: '16px', borderRadius: '10px', border: '1px solid #e9ecef', marginBottom: '18px' }}>
+            {/* Detailed Academic & Lab Metadata */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
               <div>
-                <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#6c757d', fontWeight: '700' }}>
-                  FULL LEGAL NAME (LOCKED)
-                </span>
-                <div style={{ fontSize: '14px', fontWeight: '700', color: '#212529', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span>{user.displayName || 'Authorized Investigator'}</span>
-                  <span style={{ fontSize: '10px', background: '#e9ecef', color: '#495057', padding: '1px 6px', borderRadius: '4px' }}>🔒 Verified</span>
-                </div>
-              </div>
-
-              <div>
-                <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#6c757d', fontWeight: '700' }}>
-                  INSTITUTIONAL EMAIL
-                </span>
-                <div style={{ fontSize: '13px', fontWeight: '600', color: '#495057', marginTop: '2px', fontFamily: 'monospace' }}>
+                <span style={profileFieldLabel}>INSTITUTIONAL EMAIL</span>
+                <div style={{ fontSize: '12px', fontWeight: '600', color: '#334155', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                   {user.email}
                 </div>
               </div>
-
               <div>
-                <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#6c757d', fontWeight: '700' }}>
-                  AFFILIATED LABORATORY CORE
-                </span>
-                <div style={{ fontSize: '13px', fontWeight: '700', color: '#2d6a4f', marginTop: '2px' }}>
-                  {currentLab?.name || 'Academic Core'}
+                <span style={profileFieldLabel}>UNIVERSITY / INSTITUTE</span>
+                <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#0f172a' }}>
+                  {userProfile?.universityName || 'Not specified'}
                 </div>
               </div>
-
               <div>
-                <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#6c757d', fontWeight: '700' }}>
-                  LAB SYSTEM ROLE
-                </span>
-                <div style={{ marginTop: '3px' }}>
-                  <span style={{
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    padding: '2px 8px',
-                    borderRadius: '4px',
-                    background: isPI ? '#d8f3dc' : '#e7f5ff',
-                    color: isPI ? '#2d6a4f' : '#1971c2'
-                  }}>
-                    {isPI ? '🎓 Faculty / Principal Investigator' : '🔬 Student Trainee / Researcher'}
-                  </span>
+                <span style={profileFieldLabel}>DEPARTMENT & ENROLLMENT ID</span>
+                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '600' }}>
+                  {userProfile?.department || '—'}{userProfile?.enrollmentId ? ` • ${userProfile.enrollmentId}` : ''}
                 </div>
               </div>
-
               <div>
-                <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#6c757d', fontWeight: '700' }}>
-                  ACCOUNT UNIQUE ID (UID)
-                </span>
-                <div style={{ fontSize: '10px', color: '#868e96', fontFamily: 'monospace', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span style={profileFieldLabel}>SEMESTER / GRADUATION</span>
+                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '600' }}>
+                  {userProfile?.semesterYear || '—'}{userProfile?.graduationYear ? ` (Class of ${userProfile.graduationYear})` : ''}
+                </div>
+              </div>
+              <div>
+                <span style={profileFieldLabel}>ACTIVE WORKSPACE / ASSIGNED LAB</span>
+                <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#059669' }}>
+                  {currentLab?.name || userProfile?.assignedLabName || 'Academic Core'}
+                </div>
+              </div>
+              <div>
+                <span style={profileFieldLabel}>PI / SUPERVISOR</span>
+                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '600' }}>
+                  {userProfile?.supervisorName || 'Self-directed / PI'}
+                </div>
+              </div>
+              {userProfile?.orcidId && (
+                <div>
+                  <span style={profileFieldLabel}>ORCID ID</span>
+                  <div style={{ fontSize: '12px', fontFamily: 'monospace', color: '#059669', fontWeight: '700' }}>
+                    {userProfile.orcidId}
+                  </div>
+                </div>
+              )}
+              <div>
+                <span style={profileFieldLabel}>ACCOUNT UID</span>
+                <div style={{ fontSize: '10px', color: '#64748b', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {user.uid}
                 </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            {Array.isArray(userProfile?.researchKeywords) && userProfile.researchKeywords.length > 0 && (
+              <div style={{ marginBottom: '16px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {userProfile.researchKeywords.map((kw) => (
+                  <span
+                    key={kw}
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: '700',
+                      background: '#ecfdf5',
+                      color: '#065f46',
+                      border: '1px solid #a7f3d0',
+                      padding: '3px 9px',
+                      borderRadius: '14px'
+                    }}
+                  >
+                    #{kw}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
               <button
                 type="button"
                 onClick={() => {
                   setShowProfileModal(false);
-                  setLegalModalTab('dsar');
+                  setShowOnboardingEdit(true);
                 }}
+                className="tactile-action-btn"
                 style={{
-                  background: 'transparent',
+                  background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                  color: '#ffffff',
                   border: 'none',
-                  color: '#2D6A4F',
-                  fontSize: '11px',
+                  borderRadius: '8px',
+                  padding: '9px 14px',
+                  fontSize: '12px',
                   fontWeight: '700',
-                  cursor: 'pointer',
-                  textDecoration: 'underline',
-                  padding: 0
+                  cursor: 'pointer'
                 }}
               >
-                🔒 Data Privacy & Rights (DSAR)
+                🔐 Edit Profile & Security PIN
               </button>
 
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   type="button"
+                  onClick={() => {
+                    setShowProfileModal(false);
+                    setLegalModalTab('dsar');
+                  }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#2D6A4F',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                    padding: '4px'
+                  }}
+                >
+                  DSAR Privacy
+                </button>
+                <button
+                  type="button"
                   onClick={handleSignOut}
                   className="tactile-action-btn"
-                  style={{ background: '#fff5f5', border: '1px solid #ffe3e3', color: '#e03131', borderRadius: '6px', padding: '8px 12px', fontSize: '11px', fontWeight: '600', cursor: 'pointer' }}
+                  style={{ background: '#fff5f5', border: '1px solid #fecaca', color: '#dc2626', borderRadius: '8px', padding: '8px 12px', fontSize: '11px', fontWeight: '700', cursor: 'pointer' }}
                 >
                   Sign Out
                 </button>
@@ -1974,14 +2230,29 @@ export default function App() {
                   type="button"
                   onClick={() => setShowProfileModal(false)}
                   className="tactile-action-btn"
-                  style={{ background: '#2d6a4f', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '8px 18px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}
+                  style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '8px 14px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}
                 >
-                  Close Profile
+                  Close
                 </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* 5b. EDIT RESEARCHER PROFILE & RESET 6-DIGIT PIN MODAL */}
+      {showOnboardingEdit && (
+        <StudentOnboardingModal
+          user={user}
+          existingProfile={userProfile}
+          isEditMode={true}
+          onComplete={(savedProfile) => {
+            setUserProfile(savedProfile);
+            setShowOnboardingEdit(false);
+            showToast('Researcher profile & security credentials updated!', { type: 'success', icon: '🔐' });
+          }}
+          onClose={() => setShowOnboardingEdit(false)}
+        />
       )}
 
       {/* 5. SLIDE-OUT NOTIFICATION CENTER DRAWER */}
@@ -2047,3 +2318,30 @@ export default function App() {
     </div>
   );
 }
+
+const avatarMenuItemStyle = {
+  background: 'transparent',
+  border: 'none',
+  borderRadius: '8px',
+  padding: '8px 10px',
+  fontSize: '12px',
+  fontWeight: '600',
+  color: '#1e293b',
+  cursor: 'pointer',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '8px',
+  textAlign: 'left',
+  width: '100%'
+};
+
+const profileFieldLabel = {
+  display: 'block',
+  fontSize: '10px',
+  textTransform: 'uppercase',
+  letterSpacing: '0.5px',
+  color: '#64748b',
+  fontWeight: '700',
+  marginBottom: '2px'
+};
+

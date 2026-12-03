@@ -1,9 +1,13 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 1. Strict personal tenant isolation
-    match /users/{userId}/{document=**} {
+    // 1. Strict personal tenant isolation (root user profile doc + private subcollections)
+    match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      match /{document=**} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
     }
 
     // 2. Multi-tenant laboratory isolation
