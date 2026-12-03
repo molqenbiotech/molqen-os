@@ -57,7 +57,7 @@ export default function TeamManager({ currentLab, user }) {
     }
   };
 
-  const joinCode = currentLab?.joinCode || 'LAB-' + (currentLab?.id?.slice(0, 3).toUpperCase() || '101');
+  const joinCode = currentLab?.inviteCode || currentLab?.joinCode || 'MOL-' + (currentLab?.id?.slice(0, 4).toUpperCase() || '1001');
 
   return (
     <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '0 24px' }}>

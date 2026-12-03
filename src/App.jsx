@@ -254,6 +254,20 @@ export default function App() {
   const [showAvatarMenu, setShowAvatarMenu] = useState(false);
   const [userProfile, setUserProfile] = useState(null);
   const [profileSyncReady, setProfileSyncReady] = useState(false);
+  const [copiedInviteCode, setCopiedInviteCode] = useState(false);
+
+  const handleCopyInviteCode = async (code) => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedInviteCode(true);
+      playTactileClick();
+      showToast(`Copied Lab Invite Code: ${code}`, { type: 'success', icon: '📋' });
+      setTimeout(() => setCopiedInviteCode(false), 2200);
+    } catch {
+      showToast(`Invite Code: ${code}`, { type: 'info', icon: '🔑' });
+    }
+  };
 
   const resetSessionUiState = () => {
     setCurrentLab(null);
@@ -289,12 +303,21 @@ export default function App() {
     if (!targetName || !user) return;
     setIsCreatingLab(true);
 
-    const randomCode = 'LAB-' + Math.floor(100 + Math.random() * 900);
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 4; i++) {
+      suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    const randomCode = `MOL-${suffix}`;
 
     try {
       const labPayload = {
         name: targetName,
+        labName: targetName,
+        inviteCode: randomCode,
         joinCode: randomCode,
+        piName: userProfile?.fullLegalName || user.displayName || (user.email ? user.email.split('@')[0] : 'PI'),
+        institution: userProfile?.universityName || '',
         createdBy: user.email || 'researcher',
         ownerUid: user.uid,
         ownerId: user.uid,
@@ -337,12 +360,14 @@ export default function App() {
     setJoinStatusMsg('');
 
     try {
-      const qLabs = query(collection(db, 'labs'), where('joinCode', '==', code));
-      const snap = await getDocs(qLabs);
+      let snap = await getDocs(query(collection(db, 'labs'), where('inviteCode', '==', code)));
+      if (snap.empty) {
+        snap = await getDocs(query(collection(db, 'labs'), where('joinCode', '==', code)));
+      }
       const found = snap.docs[0];
 
       if (!found) {
-        setJoinStatusMsg('❌ Invalid Join Code. Please verify with your lab instructor.');
+        setJoinStatusMsg('❌ Invalid Lab Invite Code. Please verify with your lab PI.');
         return;
       }
 
@@ -362,7 +387,7 @@ export default function App() {
 
       await addDoc(collection(db, 'lab_members'), {
         labId: found.id,
-        labName: found.data().name,
+        labName: found.data().name || found.data().labName,
         uid: user.uid,
         email: user.email || '',
         displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Researcher'),
@@ -371,7 +396,7 @@ export default function App() {
         createdAt: serverTimestamp()
       });
 
-      setJoinStatusMsg(`✓ Request sent to "${found.data().name}"! Awaiting instructor approval.`);
+      setJoinStatusMsg(`✓ Request sent to "${found.data().name || found.data().labName}"! Awaiting instructor approval.`);
       setJoinCodeInput('');
     } catch (err) {
       setJoinStatusMsg('Error joining: ' + err.message);
@@ -762,12 +787,22 @@ export default function App() {
         isEditMode={false}
         onComplete={(savedProfile) => {
           setUserProfile(savedProfile);
-          showToast('Researcher profile & 6-digit login PIN activated!', { type: 'success', icon: '🧬' });
+          if (savedProfile?.accountRole === 'pi' && savedProfile?.labInviteCode) {
+            showToast(
+              `Lab initialized! Invite Code: ${savedProfile.labInviteCode}`,
+              { type: 'success', icon: '🔑' }
+            );
+          } else {
+            showToast('Researcher profile & 6-digit login PIN activated!', { type: 'success', icon: '🧬' });
+          }
         }}
         onSignOut={handleSignOut}
       />
     );
   }
+
+  const isProfilePI = userProfile?.accountRole === 'pi' || isPI;
+  const activeInviteCode = currentLab?.inviteCode || currentLab?.joinCode || userProfile?.labInviteCode || '';
 
   const userInitials = (userProfile?.benchName || userProfile?.fullLegalName || user.displayName || user.email || 'U')
     .split(' ')
@@ -1664,6 +1699,37 @@ export default function App() {
               )}
             </button>
 
+            {isProfilePI && activeInviteCode && (
+              <button
+                type="button"
+                onClick={() => handleCopyInviteCode(activeInviteCode)}
+                className="tactile-pill-btn"
+                title="Copy Lab Invite Code to share with students"
+                style={{
+                  background: copiedInviteCode ? '#F0FDFA' : '#FFFFFF',
+                  border: `1px solid ${copiedInviteCode ? '#0D9488' : '#CBD5E1'}`,
+                  borderRadius: '8px',
+                  padding: '4px 10px',
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  color: copiedInviteCode ? '#0F766E' : '#0F172A',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <span>🔑</span>
+                <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', letterSpacing: '0.04em' }}>
+                  {activeInviteCode}
+                </span>
+                <span style={{ fontSize: '10px', color: '#0D9488', fontWeight: '600' }}>
+                  {copiedInviteCode ? '✓ Copied' : 'Copy'}
+                </span>
+              </button>
+            )}
+
             <div style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -2065,8 +2131,9 @@ export default function App() {
                       {userProfile?.fullLegalName || user.displayName || 'Authorized Investigator'}
                     </h3>
                     <div style={{ fontSize: '12.5px', color: '#64748B', marginTop: '2px' }}>
-                      {userProfile?.degreeProgram || 'Research Scholar'}
-                      {userProfile?.specialization ? ` • ${userProfile.specialization}` : ''}
+                      {isProfilePI
+                        ? `${userProfile?.academicDesignation || 'Principal Investigator / Faculty'}${userProfile?.department ? ` • ${userProfile.department}` : ''}`
+                        : `${userProfile?.degreeProgram || 'Research Scholar'}${userProfile?.specialization ? ` • ${userProfile.specialization}` : ''}`}
                     </div>
                   </div>
                 </div>
@@ -2095,13 +2162,57 @@ export default function App() {
                   {userProfile?.biosafetyLevel || 'BSL-1'} Clearance
                 </span>
                 <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: '#F8FAFC', color: '#334155', border: '1px solid #E2E8F0' }}>
-                  {isPI ? '🎓 Faculty / PI' : '🔬 Student / Researcher'}
+                  {isProfilePI ? '🎓 Professor / Principal Investigator' : '🔬 Student / Research Scholar'}
                 </span>
                 <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: userProfile?.hasNumericPin ? '#F0F9FF' : '#FFFBEB', color: userProfile?.hasNumericPin ? '#0369A1' : '#B45309', border: `1px solid ${userProfile?.hasNumericPin ? 'rgba(186, 230, 253, 0.9)' : '#FDE68A'}` }}>
                   {userProfile?.hasNumericPin ? '🔐 6-Digit Bench PIN Active' : '⚠️ PIN Pending'}
                 </span>
               </div>
             </div>
+
+            {/* PI Shareable Lab Invite Code Strip */}
+            {isProfilePI && activeInviteCode && (
+              <div
+                style={{
+                  background: '#F0FDFA',
+                  border: '1px solid rgba(153, 246, 228, 0.9)',
+                  borderRadius: '14px',
+                  padding: '12px 16px',
+                  marginBottom: '16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap'
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: '700', color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    🔑 LAB INVITE CODE (FOR STUDENTS & SCHOLARS)
+                  </div>
+                  <div style={{ fontSize: '17px', fontWeight: '700', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#0F172A', letterSpacing: '0.06em', marginTop: '2px' }}>
+                    {activeInviteCode}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopyInviteCode(activeInviteCode)}
+                  style={{
+                    background: '#0D9488',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '8px 14px',
+                    fontSize: '12px',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {copiedInviteCode ? '✓ Copied Code' : '📋 Copy Invite Code'}
+                </button>
+              </div>
+            )}
 
             {/* Detailed Academic & Lab Metadata */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px', background: '#F8FAFC', padding: '18px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '18px' }}>
@@ -2118,29 +2229,49 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <span style={profileFieldLabel}>DEPARTMENT & ENROLLMENT ID</span>
+                <span style={profileFieldLabel}>
+                  {isProfilePI ? 'DEPARTMENT & FACULTY ID' : 'DEPARTMENT & ENROLLMENT ID'}
+                </span>
                 <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
-                  {userProfile?.department || '—'}{userProfile?.enrollmentId ? ` • ${userProfile.enrollmentId}` : ''}
+                  {userProfile?.department || '—'}
+                  {isProfilePI
+                    ? userProfile?.employeeId ? ` • ${userProfile.employeeId}` : ''
+                    : userProfile?.enrollmentId ? ` • ${userProfile.enrollmentId}` : ''}
                 </div>
               </div>
-              <div>
-                <span style={profileFieldLabel}>SEMESTER / GRADUATION</span>
-                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
-                  {userProfile?.semesterYear || '—'}{userProfile?.graduationYear ? ` (Class of ${userProfile.graduationYear})` : ''}
+
+              {isProfilePI ? (
+                <div>
+                  <span style={profileFieldLabel}>PRIMARY GRANT / FUNDING AGENCY</span>
+                  <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
+                    {userProfile?.fundingAgency || 'Institutional Core'}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <span style={profileFieldLabel}>SEMESTER / GRADUATION</span>
+                  <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
+                    {userProfile?.semesterYear || '—'}{userProfile?.graduationYear ? ` (Class of ${userProfile.graduationYear})` : ''}
+                  </div>
+                </div>
+              )}
+
               <div>
-                <span style={profileFieldLabel}>ACTIVE WORKSPACE / ASSIGNED LAB</span>
+                <span style={profileFieldLabel}>{isProfilePI ? 'OFFICIAL LABORATORY' : 'ACTIVE WORKSPACE / LAB'}</span>
                 <div style={{ fontSize: '12.5px', fontWeight: '600', color: '#0D9488' }}>
-                  {currentLab?.name || userProfile?.assignedLabName || 'Academic Core'}
+                  {currentLab?.name || userProfile?.officialLabName || userProfile?.assignedLabName || 'Academic Core'}
                 </div>
               </div>
-              <div>
-                <span style={profileFieldLabel}>PI / SUPERVISOR</span>
-                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
-                  {userProfile?.supervisorName || 'Self-directed / PI'}
+
+              {!isProfilePI && (
+                <div>
+                  <span style={profileFieldLabel}>PI / SUPERVISOR</span>
+                  <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
+                    {userProfile?.supervisorName || 'Not assigned'}
+                  </div>
                 </div>
-              </div>
+              )}
+
               {userProfile?.orcidId && (
                 <div>
                   <span style={profileFieldLabel}>ORCID ID</span>
