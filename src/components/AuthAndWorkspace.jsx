@@ -4,6 +4,8 @@ import {
   signInWithPopup, 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword,
+  updateProfile,
+  sendPasswordResetEmail,
   signOut 
 } from 'firebase/auth';
 import { 
@@ -21,10 +23,12 @@ import LegalModal from './LegalModal';
 export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
   // Auth Form State
   const [isSignUp, setIsSignUp] = useState(false);
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authInfo, setAuthInfo] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [marketingAccepted, setMarketingAccepted] = useState(false);
@@ -69,8 +73,32 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     return () => unsubLabs();
   }, [user]);
 
+  const ensureUserProfileDoc = async (authUser, explicitName = '') => {
+    if (!authUser?.uid) return;
+    try {
+      const userRef = doc(db, 'users', authUser.uid);
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) {
+        const resolvedName =
+          explicitName.trim() ||
+          authUser.displayName ||
+          (authUser.email ? authUser.email.split('@')[0] : 'Researcher');
+        await setDoc(userRef, {
+          uid: authUser.uid,
+          email: authUser.email || '',
+          displayName: resolvedName,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      }
+    } catch (err) {
+      console.warn('Profile bootstrap notice:', err);
+    }
+  };
+
   const handleGoogleAuth = async () => {
     setAuthError('');
+    setAuthInfo('');
     if (isSignUp && !termsAccepted) {
       setAuthError('Please accept the Terms of Service and acknowledge the Privacy Policy to create your account.');
       return;
@@ -79,6 +107,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
       setIsSubmitting(true);
       const res = await signInWithPopup(auth, googleProvider);
       if (res?.user) {
+        await ensureUserProfileDoc(res.user);
         logTermsAcceptance({
           userId: res.user.uid,
           userEmail: res.user.email,
@@ -97,6 +126,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
   const handleEmailAuth = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthInfo('');
     if (isSignUp && !termsAccepted) {
       setAuthError('Please accept the Terms of Service and acknowledge the Privacy Policy to create your account.');
       return;
@@ -106,6 +136,13 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
       if (isSignUp) {
         const res = await createUserWithEmailAndPassword(auth, email, password);
         if (res?.user) {
+          const cleanName = fullName.trim() || (email ? email.split('@')[0] : 'Researcher');
+          try {
+            await updateProfile(res.user, { displayName: cleanName });
+          } catch (profileErr) {
+            console.warn('Display name update notice:', profileErr);
+          }
+          await ensureUserProfileDoc(res.user, cleanName);
           logTermsAcceptance({
             userId: res.user.uid,
             userEmail: res.user.email,
@@ -116,7 +153,10 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
         }
       } else {
         const res = await signInWithEmailAndPassword(auth, email, password);
-        if (res?.user && onAuthSuccess) onAuthSuccess(res.user);
+        if (res?.user) {
+          await ensureUserProfileDoc(res.user);
+          if (onAuthSuccess) onAuthSuccess(res.user);
+        }
       }
     } catch (err) {
       setAuthError(err.message);
@@ -125,22 +165,20 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     }
   };
 
-  // Quick Demo / Guest Access
-  const handleDemoAccess = async () => {
+  const handleForgotPassword = async () => {
     setAuthError('');
+    setAuthInfo('');
+    const targetEmail = email.trim();
+    if (!targetEmail) {
+      setAuthError('Enter your email address above first, then click "Forgot?" to receive a password reset link.');
+      return;
+    }
     try {
       setIsSubmitting(true);
-      setEmail('piyushkumarmandal2004@gmail.com');
-      // Attempt login or fallback to sandbox state
-      try {
-        const res = await signInWithEmailAndPassword(auth, 'piyushkumarmandal2004@gmail.com', 'molqen2026');
-        if (res?.user && onAuthSuccess) onAuthSuccess(res.user);
-      } catch {
-        // If demo credentials fail, fill the form so the user can sign in
-        setEmail('scholar@molqen.bio');
-        setPassword('Bench2026!');
-        setAuthError('Demo credentials filled. Click "Sign In" or use Google Sign-In.');
-      }
+      await sendPasswordResetEmail(auth, targetEmail);
+      setAuthInfo(`Password reset link sent to ${targetEmail}. Check your inbox or spam folder.`);
+    } catch (err) {
+      setAuthError(err.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -402,7 +440,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                 </p>
               </div>
 
-              {/* Error Callout */}
+              {/* Error & Info Callouts */}
               {authError && (
                 <div style={{
                   background: '#fef2f2',
@@ -418,6 +456,23 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                 }}>
                   <span>⚠️</span>
                   <span>{authError}</span>
+                </div>
+              )}
+              {authInfo && (
+                <div style={{
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  color: '#15803d',
+                  padding: '11px 14px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  marginBottom: '20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}>
+                  <span>✓</span>
+                  <span>{authInfo}</span>
                 </div>
               )}
 
@@ -447,6 +502,24 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
 
               {/* Credentials Form */}
               <form onSubmit={handleEmailAuth} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                {isSignUp && (
+                  <div>
+                    <label style={modernLabelStyle}>Full Name / Researcher Title</label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type="text"
+                        placeholder="e.g. Dr. Aditi Sharma"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        required
+                        className="auth-input-field"
+                        style={modernInputStyle}
+                      />
+                      <span style={{ position: 'absolute', right: '12px', top: '11px', fontSize: '14px', color: '#94a3b8' }}>👤</span>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label style={modernLabelStyle}>Institutional / Lab Email</label>
                   <div style={{ position: 'relative' }}>
@@ -469,7 +542,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                     {!isSignUp && (
                       <button
                         type="button"
-                        onClick={() => setAuthError('To reset your institutional credentials, contact your Lab Principal Investigator or system administrator.')}
+                        onClick={handleForgotPassword}
                         style={{ background: 'transparent', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: '600', cursor: 'pointer', padding: 0 }}
                       >
                         Forgot?
@@ -552,32 +625,31 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                 </button>
               </form>
 
-              {/* Quick Demo Access Button */}
-              <div style={{ marginTop: '16px', textAlign: 'center' }}>
-                <button
-                  type="button"
-                  onClick={handleDemoAccess}
-                  className="auth-demo-btn"
-                  style={{
-                    background: 'transparent',
-                    border: '1px dashed #cbd5e1',
-                    borderRadius: '10px',
-                    padding: '8px 14px',
-                    fontSize: '11px',
-                    fontWeight: '600',
-                    color: '#475569',
-                    cursor: 'pointer',
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px',
-                    transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
-                  }}
-                  title="Fill quick demo scholar account"
-                >
-                  <span>⚡ Quick Fill Demo Credentials</span>
-                </button>
+              {/* New Account / Existing Account Switch Helper */}
+              <div style={{ marginTop: '16px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                {isSignUp ? (
+                  <span>
+                    Already registered?{' '}
+                    <button
+                      type="button"
+                      onClick={() => { setIsSignUp(false); setAuthError(''); setAuthInfo(''); }}
+                      style={{ background: 'transparent', border: 'none', color: '#059669', fontWeight: '700', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                    >
+                      Sign In instead
+                    </button>
+                  </span>
+                ) : (
+                  <span>
+                    New to MOLQEN OS?{' '}
+                    <button
+                      type="button"
+                      onClick={() => { setIsSignUp(true); setAuthError(''); setAuthInfo(''); }}
+                      style={{ background: 'transparent', border: 'none', color: '#059669', fontWeight: '700', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                    >
+                      Create a free isolated research ID →
+                    </button>
+                  </span>
+                )}
               </div>
 
               {/* Bottom Security Footer */}

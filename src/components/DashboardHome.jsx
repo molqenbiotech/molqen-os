@@ -46,8 +46,8 @@ export default function DashboardHome({ currentOrg, user, onNavigate }) {
       setStats(prev => ({ ...prev, totalNotebookEntries: snap.docs.length }));
     });
 
-    // 4. Activity Audit Stream
-    const qAudit = query(collection(db, 'audit_trail'), limit(8));
+    // 4. Activity Audit Stream (Strictly scoped to currentOrg.id)
+    const qAudit = query(collection(db, 'audit_trail'), where('labId', '==', currentOrg.id), limit(8));
     const unsubAudit = onSnapshot(qAudit, (snap) => {
       const logs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setRecentActivities(logs);

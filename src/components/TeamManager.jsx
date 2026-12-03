@@ -1,12 +1,19 @@
 import { useState, useEffect } from 'react';
 import { db } from '../firebase';
-import { collection, query, where, onSnapshot, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, updateDoc, deleteDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 
 export default function TeamManager({ currentLab, user }) {
   const [members, setMembers] = useState([]);
   const [copied, setCopied] = useState(false);
 
-  const isTeacher = currentLab?.createdBy === user?.email;
+  const isTeacher = Boolean(
+    currentLab &&
+      user &&
+      (currentLab.createdBy === user.email ||
+        currentLab.creatorEmail === user.email ||
+        currentLab.ownerUid === user.uid ||
+        currentLab.ownerId === user.uid)
+  );
 
   useEffect(() => {
     if (!currentLab?.id) return;
@@ -17,8 +24,17 @@ export default function TeamManager({ currentLab, user }) {
     return () => unsubscribe();
   }, [currentLab?.id]);
 
-  const handleApprove = async (memberId) => {
-    await updateDoc(doc(db, 'lab_members', memberId), { status: 'active' });
+  const handleApprove = async (member) => {
+    await updateDoc(doc(db, 'lab_members', member.id), { status: 'active' });
+    if (member.uid && currentLab?.id) {
+      try {
+        await updateDoc(doc(db, 'labs', currentLab.id), {
+          memberIds: arrayUnion(member.uid)
+        });
+      } catch (err) {
+        console.warn('Could not sync memberIds on lab doc:', err);
+      }
+    }
   };
 
   const handleToggleRole = async (member) => {
@@ -26,9 +42,18 @@ export default function TeamManager({ currentLab, user }) {
     await updateDoc(doc(db, 'lab_members', member.id), { role: nextRole });
   };
 
-  const handleRemove = async (memberId) => {
+  const handleRemove = async (member) => {
     if (window.confirm('Remove this member from the laboratory workspace?')) {
-      await deleteDoc(doc(db, 'lab_members', memberId));
+      await deleteDoc(doc(db, 'lab_members', member.id));
+      if (member.uid && currentLab?.id) {
+        try {
+          await updateDoc(doc(db, 'labs', currentLab.id), {
+            memberIds: arrayRemove(member.uid)
+          });
+        } catch (err) {
+          console.warn('Could not update memberIds on removal:', err);
+        }
+      }
     }
   };
 
@@ -144,7 +169,7 @@ export default function TeamManager({ currentLab, user }) {
                     {isTeacher && m.status === 'pending' && (
                       <button
                         type="button"
-                        onClick={() => handleApprove(m.id)}
+                        onClick={() => handleApprove(m)}
                         style={{ background: '#2d6a4f', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '11px', fontWeight: '700', cursor: 'pointer', marginRight: '6px' }}
                       >
                         ✓ Approve
@@ -162,7 +187,7 @@ export default function TeamManager({ currentLab, user }) {
                     {isTeacher && (
                       <button
                         type="button"
-                        onClick={() => handleRemove(m.id)}
+                        onClick={() => handleRemove(m)}
                         style={{ background: 'transparent', border: 'none', color: '#e03131', cursor: 'pointer', fontSize: '13px' }}
                       >
                         ✕

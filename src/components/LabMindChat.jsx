@@ -10,6 +10,8 @@ import {
   query, 
   where, 
   getDocs,
+  deleteDoc,
+  doc,
   limit,
   serverTimestamp 
 } from 'firebase/firestore';
@@ -242,53 +244,68 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     return () => clearInterval(timer);
   }, [cooldown]);
 
-  // Load encrypted session history when switching lab or opening
+  // Load user-isolated encrypted session history when switching lab/user or opening
   useEffect(() => {
-    if (!currentLab?.id || !isOpen) return;
+    if (!user?.uid || !currentLab?.id || !isOpen) return;
 
     let isMounted = true;
+    const cryptoScopeId = `${currentLab.id}_${user.uid}`;
+
     const loadEncryptedHistory = async () => {
       try {
-        const convRef = collection(db, 'labs', currentLab.id, 'ai_conversations');
-        const qConv = query(convRef, limit(10));
+        const convRef = collection(db, 'users', user.uid, 'ai_conversations');
+        const qConv = query(convRef, where('labId', '==', currentLab.id), limit(25));
         const snap = await getDocs(qConv);
 
-        if (!snap.empty && isMounted) {
-          const loaded = [];
-          for (const docSnap of snap.docs) {
-            const data = docSnap.data();
-            const decryptedPrompt = await decryptLabPayload(data.encryptedPrompt, data.promptIv, currentLab.id);
-            const decryptedResponse = await decryptLabPayload(data.encryptedResponse, data.responseIv, currentLab.id);
+        if (!isMounted) return;
 
-            if (decryptedPrompt) {
-              loaded.push({
-                id: `usr_${docSnap.id}`,
-                sender: 'user',
-                text: decryptedPrompt,
-                timestamp: data.timestamp?.toDate ? data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Saved',
-                isEncrypted: true
-              });
-            }
-            if (decryptedResponse) {
-              // Sanitize legacy offline errors from database
-              const cleanText = (decryptedResponse.includes('Offline') || decryptedResponse.includes('Unable to stream') || decryptedResponse.includes('Load failed'))
-                ? generateInSilicoBenchResponse(decryptedPrompt || 'hi', currentLab, userRole, isPI, {})
-                : decryptedResponse;
+        if (snap.empty) {
+          setMessages([defaultWelcomeMessage]);
+          return;
+        }
 
-              loaded.push({
-                id: `ai_${docSnap.id}`,
-                sender: 'ai',
-                text: cleanText,
-                questionSource: decryptedPrompt,
-                timestamp: data.timestamp?.toDate ? data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Saved',
-                isEncrypted: true
-              });
-            }
+        const sortedDocs = [...snap.docs].sort((a, b) => {
+          const da = a.data();
+          const dbData = b.data();
+          const ta = da.createdAtMs || (da.timestamp?.toMillis ? da.timestamp.toMillis() : 0);
+          const tb = dbData.createdAtMs || (dbData.timestamp?.toMillis ? dbData.timestamp.toMillis() : 0);
+          return ta - tb;
+        }).slice(-12);
+
+        const loaded = [];
+        for (const docSnap of sortedDocs) {
+          const data = docSnap.data();
+          const decryptedPrompt = await decryptLabPayload(data.encryptedPrompt, data.promptIv, cryptoScopeId);
+          const decryptedResponse = await decryptLabPayload(data.encryptedResponse, data.responseIv, cryptoScopeId);
+
+          if (decryptedPrompt) {
+            loaded.push({
+              id: `usr_${docSnap.id}`,
+              sender: 'user',
+              text: decryptedPrompt,
+              timestamp: data.timestamp?.toDate ? data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Saved',
+              isEncrypted: true
+            });
           }
+          if (decryptedResponse) {
+            // Sanitize legacy offline errors from database
+            const cleanText = (decryptedResponse.includes('Offline') || decryptedResponse.includes('Unable to stream') || decryptedResponse.includes('Load failed'))
+              ? generateInSilicoBenchResponse(decryptedPrompt || 'hi', currentLab, userRole, isPI, {})
+              : decryptedResponse;
 
-          if (loaded.length > 0 && isMounted) {
-            setMessages([defaultWelcomeMessage, ...loaded]);
+            loaded.push({
+              id: `ai_${docSnap.id}`,
+              sender: 'ai',
+              text: cleanText,
+              questionSource: decryptedPrompt,
+              timestamp: data.timestamp?.toDate ? data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Saved',
+              isEncrypted: true
+            });
           }
+        }
+
+        if (isMounted) {
+          setMessages(loaded.length > 0 ? [defaultWelcomeMessage, ...loaded] : [defaultWelcomeMessage]);
         }
       } catch (err) {
         console.warn('Could not load encrypted chat history:', err);
@@ -297,7 +314,7 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
 
     loadEncryptedHistory();
     return () => { isMounted = false; };
-  }, [currentLab, isOpen, defaultWelcomeMessage, userRole, isPI]);
+  }, [user?.uid, currentLab, isOpen, defaultWelcomeMessage, userRole, isPI]);
 
   // Handle Feedback (👍 / 👎)
   const handleFeedback = async (msgId, isHelpful, querySource, answerText) => {
@@ -308,9 +325,10 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     );
 
     try {
-      if (isHelpful && querySource && answerText && currentLab?.id) {
+      if (isHelpful && querySource && answerText && currentLab?.id && user?.uid) {
         await addDoc(collection(db, 'lab_memory'), {
           labId: currentLab.id,
+          uid: user.uid,
           query: querySource,
           solution: answerText,
           savedBy: user?.displayName || user?.email || 'Investigator',
@@ -540,22 +558,27 @@ Format all mathematical equations with LaTeX ($...$) and chemical formulas clear
         });
       }
 
-      // 5. Client-Side AES-GCM Encryption before persistence in Firestore
+      // 5. Client-Side AES-GCM Encryption before persistence in private user enclave
       try {
-        const encryptedPrompt = await encryptLabPayload(queryText, currentLab.id);
-        const encryptedAnswer = await encryptLabPayload(fullAnswer, currentLab.id);
+        if (user?.uid && currentLab?.id) {
+          const cryptoScopeId = `${currentLab.id}_${user.uid}`;
+          const encryptedPrompt = await encryptLabPayload(queryText, cryptoScopeId);
+          const encryptedAnswer = await encryptLabPayload(fullAnswer, cryptoScopeId);
 
-        await addDoc(collection(db, 'labs', currentLab.id, 'ai_conversations'), {
-          encryptedPrompt: encryptedPrompt.ciphertext,
-          promptIv: encryptedPrompt.iv,
-          encryptedResponse: encryptedAnswer.ciphertext,
-          responseIv: encryptedAnswer.iv,
-          algo: 'AES-GCM-256',
-          role: userRole,
-          senderUid: user.uid,
-          senderName: user.displayName || user.email,
-          timestamp: serverTimestamp()
-        });
+          await addDoc(collection(db, 'users', user.uid, 'ai_conversations'), {
+            labId: currentLab.id,
+            encryptedPrompt: encryptedPrompt.ciphertext,
+            promptIv: encryptedPrompt.iv,
+            encryptedResponse: encryptedAnswer.ciphertext,
+            responseIv: encryptedAnswer.iv,
+            algo: 'AES-GCM-256',
+            role: userRole,
+            senderUid: user.uid,
+            senderName: user.displayName || user.email,
+            createdAtMs: Date.now(),
+            timestamp: serverTimestamp()
+          });
+        }
       } catch (encryptErr) {
         console.warn('E2E chat history persistence note:', encryptErr);
       }
@@ -675,9 +698,25 @@ Format all mathematical equations with LaTeX ($...$) and chemical formulas clear
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   setMessages([defaultWelcomeMessage]);
-                  showToast('Bench session reset', { type: 'info', icon: '🧹' });
+                  if (user?.uid && currentLab?.id) {
+                    try {
+                      const qClear = query(
+                        collection(db, 'users', user.uid, 'ai_conversations'),
+                        where('labId', '==', currentLab.id)
+                      );
+                      const snapClear = await getDocs(qClear);
+                      await Promise.all(
+                        snapClear.docs.map((d) =>
+                          deleteDoc(doc(db, 'users', user.uid, 'ai_conversations', d.id))
+                        )
+                      );
+                    } catch (err) {
+                      console.warn('Could not clear remote AI chat history:', err);
+                    }
+                  }
+                  showToast('Private AI chat session cleared', { type: 'info', icon: '🧹' });
                 }}
                 className="tactile-pill-btn"
                 style={{
@@ -689,7 +728,7 @@ Format all mathematical equations with LaTeX ($...$) and chemical formulas clear
                   color: '#64748b',
                   cursor: 'pointer'
                 }}
-                title="Reset session view"
+                title="Clear your private AI chat history for this lab"
               >
                 🧹 Clear
               </button>

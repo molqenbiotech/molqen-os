@@ -5,6 +5,7 @@ import 'katex/dist/katex.min.css';
 import { 
   collection, 
   query, 
+  where,
   onSnapshot, 
   addDoc, 
   getDocs,
@@ -95,13 +96,23 @@ export default function App() {
   const [workspaceMode, setWorkspaceMode] = useState('lab'); // 'lab' | 'sandbox'
   const isPrivateSandbox = workspaceMode === 'sandbox';
 
-  const isPI = currentLab?.createdBy === user?.email;
+  const isPI = Boolean(
+    currentLab &&
+      user &&
+      (currentLab.createdBy === user.email ||
+        currentLab.creatorEmail === user.email ||
+        currentLab.ownerUid === user.uid ||
+        currentLab.ownerId === user.uid)
+  );
   const role = isPI ? 'faculty' : 'student';
 
   const handleNavigate = (targetTab) => {
     setActiveTab(targetTab);
     playTactileClick();
   };
+
+  const [pendingRequests, setPendingRequests] = useState([]);
+  const [onboardingTab, setOnboardingTab] = useState('create'); // 'create' | 'join'
 
   const [showNotifications, setShowNotifications] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState(null);
@@ -239,19 +250,147 @@ export default function App() {
   // Modal State for Locked Institutional Profile
   const [showProfileModal, setShowProfileModal] = useState(false);
 
+  const resetSessionUiState = () => {
+    setCurrentLab(null);
+    setAvailableLabs([]);
+    setPendingRequests([]);
+    setActiveTab('dashboard');
+    setWorkspaceMode('lab');
+    setShowCreateLabModal(false);
+    setShowProfileModal(false);
+    setShowNotifications(false);
+    setShowCommandPalette(false);
+    setJoinStatusMsg('');
+    setNewLabName('');
+    setJoinCodeInput('');
+  };
+
+  const handleSignOut = async () => {
+    resetSessionUiState();
+    try {
+      await signOut(auth);
+    } catch (err) {
+      console.error('Sign out error:', err);
+    }
+  };
+
+  const handleCreateLabSubmit = async (e, explicitName) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const targetName = (explicitName !== undefined ? explicitName : newLabName).trim();
+    if (!targetName || !user) return;
+    setIsCreatingLab(true);
+
+    const randomCode = 'LAB-' + Math.floor(100 + Math.random() * 900);
+
+    try {
+      const labPayload = {
+        name: targetName,
+        joinCode: randomCode,
+        createdBy: user.email || 'researcher',
+        ownerUid: user.uid,
+        ownerId: user.uid,
+        memberIds: [user.uid],
+        createdAt: serverTimestamp()
+      };
+
+      const docRef = await addDoc(collection(db, 'labs'), labPayload);
+
+      await addDoc(collection(db, 'lab_members'), {
+        labId: docRef.id,
+        labName: targetName,
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Researcher'),
+        role: 'teacher',
+        status: 'active',
+        createdAt: serverTimestamp()
+      });
+
+      const createdLabObj = { id: docRef.id, ...labPayload };
+      setCurrentLab(createdLabObj);
+      setAvailableLabs((prev) => (prev.some((l) => l.id === docRef.id) ? prev : [...prev, createdLabObj]));
+      setNewLabName('');
+      setShowCreateLabModal(false);
+      showToast(`Initialized workspace "${targetName}" (${randomCode})`, { type: 'success', icon: '🔬' });
+    } catch (err) {
+      console.error('Error creating lab:', err);
+      showToast('Could not create workspace: ' + err.message, { type: 'error', icon: '⚠️' });
+    } finally {
+      setIsCreatingLab(false);
+    }
+  };
+
+  const handleJoinWithCodeSubmit = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const code = joinCodeInput.trim().toUpperCase();
+    if (!code || !user) return;
+    setIsJoining(true);
+    setJoinStatusMsg('');
+
+    try {
+      const qLabs = query(collection(db, 'labs'), where('joinCode', '==', code));
+      const snap = await getDocs(qLabs);
+      const found = snap.docs[0];
+
+      if (!found) {
+        setJoinStatusMsg('❌ Invalid Join Code. Please verify with your lab instructor.');
+        return;
+      }
+
+      const existingMemberSnap = await getDocs(
+        query(collection(db, 'lab_members'), where('uid', '==', user.uid), where('labId', '==', found.id))
+      );
+
+      if (!existingMemberSnap.empty) {
+        const existingStatus = existingMemberSnap.docs[0].data()?.status;
+        if (existingStatus === 'active') {
+          setJoinStatusMsg('✓ You are already an active member of this lab.');
+        } else {
+          setJoinStatusMsg('⏳ Your admission request is already pending instructor approval.');
+        }
+        return;
+      }
+
+      await addDoc(collection(db, 'lab_members'), {
+        labId: found.id,
+        labName: found.data().name,
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Researcher'),
+        role: 'student',
+        status: 'pending',
+        createdAt: serverTimestamp()
+      });
+
+      setJoinStatusMsg(`✓ Request sent to "${found.data().name}"! Awaiting instructor approval.`);
+      setJoinCodeInput('');
+    } catch (err) {
+      setJoinStatusMsg('Error joining: ' + err.message);
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
   // 1. Authentication State Listener
   useEffect(() => {
-  const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-    if (currentUser) {
-      setUser(currentUser);
-    } else {
-      setUser(null);
-      setCurrentLab(null);
-    }
-  });
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (currentUser) {
+        setLoading(true);
+        setUser((prev) => {
+          if (prev && prev.uid !== currentUser.uid) {
+            resetSessionUiState();
+          }
+          return currentUser;
+        });
+      } else {
+        resetSessionUiState();
+        setUser(null);
+        setLoading(false);
+      }
+    });
 
-  return () => unsubscribe();
-}, []);
+    return () => unsubscribe();
+  }, []);
 
   // 2. Real-time Active User Presence Heartbeat
   useEffect(() => {
@@ -264,9 +403,9 @@ export default function App() {
         await setDoc(presenceRef, {
           labId: currentLab.id,
           uid: user.uid,
-          displayName: user.displayName || user.email.split('@')[0],
-          email: user.email,
-          role: currentLab.createdBy === user.email ? 'teacher' : 'student',
+          displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Researcher'),
+          email: user.email || '',
+          role: isPI ? 'teacher' : 'student',
           lastSeen: serverTimestamp()
         }, { merge: true });
       } catch (err) {
@@ -278,40 +417,123 @@ export default function App() {
     const interval = setInterval(updatePresence, 60000); // 1-minute heartbeat pulse
 
     return () => clearInterval(interval);
-  }, [user, currentLab?.id, currentLab?.createdBy]);
+  }, [user, currentLab?.id, isPI]);
 
-  // 3. Multi-collection Lab Workspace Synchronization ('labs' & 'organizations')
+  // 3. Multi-tenant User-Scoped Workspace Synchronization ('labs', 'lab_members', & 'organizations')
   useEffect(() => {
-    if (!user) {
-      if (setLoading) setLoading(false);
+    if (!user?.uid) {
       return;
     }
 
-    const unsubLabs = onSnapshot(collection(db, 'labs'), (snapshot) => {
-      let loaded = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    let rawLabs = [];
+    let rawOrgs = [];
+    let memberDocs = [];
+    let labsReady = false;
+    let membersReady = false;
 
-      if (loaded.length === 0) {
-        onSnapshot(collection(db, 'organizations'), (orgSnap) => {
-          const orgLabs = orgSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          if (orgLabs.length > 0) {
-            setAvailableLabs(orgLabs);
-            setCurrentLab((prev) => prev || orgLabs[0]);
-          }
-          if (setLoading) setLoading(false); 
-        });
-      } else {
-        setAvailableLabs(loaded);
-        setCurrentLab((prev) => {
-          if (!prev) return loaded[0];
-          const match = loaded.find((l) => l.id === prev.id);
-          return match || loaded[0];
-        });
-        if (setLoading) setLoading(false); 
+    const recomputeWorkspaces = () => {
+      const approvedLabIds = new Set();
+      const pending = [];
+
+      memberDocs.forEach((m) => {
+        if (m.status === 'pending') {
+          pending.push(m);
+        } else if (m.labId) {
+          approvedLabIds.add(m.labId);
+        }
+      });
+
+      setPendingRequests(pending);
+
+      const isAuthorizedLab = (lab) => {
+        if (!lab) return false;
+        return (
+          lab.ownerUid === user.uid ||
+          lab.ownerId === user.uid ||
+          (user.email && lab.createdBy === user.email) ||
+          (user.email && lab.creatorEmail === user.email) ||
+          (Array.isArray(lab.memberIds) && lab.memberIds.includes(user.uid)) ||
+          (user.email && Array.isArray(lab.members) && lab.members.includes(user.email)) ||
+          approvedLabIds.has(lab.id)
+        );
+      };
+
+      const seenIds = new Set();
+      const authorized = [];
+
+      for (const l of rawLabs) {
+        if (isAuthorizedLab(l) && !seenIds.has(l.id)) {
+          seenIds.add(l.id);
+          authorized.push(l);
+        }
       }
-    });
 
-    return () => unsubLabs();
-  }, [user]);
+      for (const o of rawOrgs) {
+        if (isAuthorizedLab(o) && !seenIds.has(o.id)) {
+          seenIds.add(o.id);
+          authorized.push(o);
+        }
+      }
+
+      setAvailableLabs(authorized);
+      setCurrentLab((prev) => {
+        if (authorized.length === 0) return null;
+        if (!prev) return authorized[0];
+        const match = authorized.find((l) => l.id === prev.id);
+        return match || authorized[0];
+      });
+
+      if (labsReady && membersReady) {
+        setLoading(false);
+      }
+    };
+
+    const qMembers = query(collection(db, 'lab_members'), where('uid', '==', user.uid));
+    const unsubMembers = onSnapshot(
+      qMembers,
+      (snap) => {
+        memberDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        membersReady = true;
+        recomputeWorkspaces();
+      },
+      (err) => {
+        console.warn('Lab membership sync notice:', err);
+        membersReady = true;
+        recomputeWorkspaces();
+      }
+    );
+
+    const unsubLabs = onSnapshot(
+      collection(db, 'labs'),
+      (snapshot) => {
+        rawLabs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        labsReady = true;
+        recomputeWorkspaces();
+      },
+      (err) => {
+        console.warn('Labs sync notice:', err);
+        labsReady = true;
+        recomputeWorkspaces();
+      }
+    );
+
+    const unsubOrgs = onSnapshot(
+      collection(db, 'organizations'),
+      (orgSnap) => {
+        rawOrgs = orgSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        recomputeWorkspaces();
+      },
+      (err) => {
+        console.warn('Organizations sync notice:', err);
+      }
+    );
+
+    return () => {
+      unsubMembers();
+      unsubLabs();
+      unsubOrgs();
+    };
+  }, [user?.uid, user?.email]);
 
   if (loading) {
     return (
@@ -527,8 +749,8 @@ export default function App() {
           left: 0,
           width: '100vw',
           height: '100vh',
-          background: 'rgba(15, 23, 42, 0.75)',
-          backdropFilter: 'blur(5px)',
+          background: 'rgba(15, 23, 42, 0.78)',
+          backdropFilter: 'blur(6px)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -536,54 +758,165 @@ export default function App() {
           padding: '20px',
           boxSizing: 'border-box'
         }}>
-          <div style={{ background: '#ffffff', borderRadius: '18px', padding: '32px', maxWidth: '480px', width: '100%', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)', textAlign: 'center' }}>
-            <div style={{ width: '56px', height: '56px', borderRadius: '14px', background: '#e8f5e9', color: '#2d6a4f', fontSize: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto' }}>
-              🔬
-            </div>
-            <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#1b4332', margin: '0 0 8px 0' }}>
-              Welcome to MOLQEN OS
-            </h2>
-            <p style={{ fontSize: '13px', color: '#6c757d', margin: '0 0 24px 0', lineHeight: '1.5' }}>
-              You are not connected to an active research core. Initialize your laboratory workspace to unlock chemical tracking, the ELN, and instrument schedules.
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ background: '#ffffff', borderRadius: '20px', padding: '28px 30px', maxWidth: '500px', width: '100%', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', position: 'relative' }}>
+            {/* Top Bar: Signed-in Researcher + Sign Out */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
+                <span style={{ fontSize: '11px', color: '#475569', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {user.displayName || user.email}
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowCreateLabModal(true)}
-                className="tactile-action-btn"
+                onClick={handleSignOut}
                 style={{
-                  background: 'linear-gradient(135deg, #2d6a4f 0%, #1b4332 100%)',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '10px',
-                  padding: '12px',
-                  fontSize: '13px',
-                  fontWeight: '700',
-                  cursor: 'pointer',
-                  boxShadow: '0 4px 6px rgba(45, 106, 79, 0.2)'
-                }}
-              >
-                🎓 I am a Faculty / PI (Register New Lab)
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCreateLabModal(true)}
-                className="tactile-action-btn"
-                style={{
-                  background: '#f8faf9',
-                  border: '1px solid #ced4da',
-                  color: '#1d3557',
-                  borderRadius: '10px',
-                  padding: '12px',
-                  fontSize: '13px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#dc2626',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '11px',
                   fontWeight: '700',
                   cursor: 'pointer'
                 }}
               >
-                🔬 I am a Student / Intern (Enter Join Code)
+                Sign Out
               </button>
             </div>
+
+            <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+              <div style={{ width: '54px', height: '54px', borderRadius: '14px', background: '#e8f5e9', color: '#2d6a4f', fontSize: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
+                🧬
+              </div>
+              <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#1b4332', margin: '0 0 6px 0' }}>
+                Welcome to MOLQEN OS
+              </h2>
+              <p style={{ fontSize: '13px', color: '#64748b', margin: 0, lineHeight: '1.5' }}>
+                Your account is clean and isolated. Initialize your own laboratory workspace or request access to an existing team lab.
+              </p>
+            </div>
+
+            {/* Mode Switch Tabs */}
+            <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: '10px', padding: '4px', marginBottom: '18px', gap: '4px' }}>
+              <button
+                type="button"
+                onClick={() => { setOnboardingTab('create'); setJoinStatusMsg(''); }}
+                style={{
+                  flex: 1,
+                  padding: '8px',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  background: onboardingTab === 'create' ? '#ffffff' : 'transparent',
+                  color: onboardingTab === 'create' ? '#1b4332' : '#64748b',
+                  boxShadow: onboardingTab === 'create' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none'
+                }}
+              >
+                🎓 Create New Lab
+              </button>
+              <button
+                type="button"
+                onClick={() => { setOnboardingTab('join'); setJoinStatusMsg(''); }}
+                style={{
+                  flex: 1,
+                  padding: '8px',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  background: onboardingTab === 'join' ? '#ffffff' : 'transparent',
+                  color: onboardingTab === 'join' ? '#1d3557' : '#64748b',
+                  boxShadow: onboardingTab === 'join' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none'
+                }}
+              >
+                🔬 Join with Code
+              </button>
+            </div>
+
+            {onboardingTab === 'create' ? (
+              <form onSubmit={(e) => handleCreateLabSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ textAlign: 'left' }}>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#334155', marginBottom: '6px' }}>
+                    LABORATORY / RESEARCH BENCH NAME
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={`e.g. ${(user.displayName || user.email?.split('@')[0] || 'My')}'s Research Lab`}
+                    value={newLabName}
+                    onChange={(e) => setNewLabName(e.target.value)}
+                    style={{ width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13px', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isCreatingLab || !newLabName.trim()}
+                  className="tactile-action-btn"
+                  style={{
+                    background: 'linear-gradient(135deg, #2d6a4f 0%, #1b4332 100%)',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '12px',
+                    fontSize: '13px',
+                    fontWeight: '700',
+                    cursor: isCreatingLab ? 'not-allowed' : 'pointer',
+                    boxShadow: '0 4px 10px rgba(45, 106, 79, 0.25)'
+                  }}
+                >
+                  {isCreatingLab ? 'Initializing Workspace...' : 'Initialize My Workspace →'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleJoinWithCodeSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ textAlign: 'left' }}>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#1d3557', marginBottom: '6px' }}>
+                    ENTER 6-CHARACTER LAB JOIN CODE
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. LAB-492"
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    style={{ width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13px', fontFamily: 'monospace', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isJoining || !joinCodeInput.trim()}
+                  className="tactile-action-btn"
+                  style={{
+                    background: '#1d3557',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '12px',
+                    fontSize: '13px',
+                    fontWeight: '700',
+                    cursor: isJoining ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {isJoining ? 'Requesting Access...' : 'Request Lab Admission →'}
+                </button>
+                {joinStatusMsg && (
+                  <div style={{ fontSize: '12px', color: joinStatusMsg.startsWith('✓') ? '#15803d' : joinStatusMsg.startsWith('⏳') ? '#b45309' : '#dc2626', fontWeight: '600', textAlign: 'left' }}>
+                    {joinStatusMsg}
+                  </div>
+                )}
+              </form>
+            )}
+
+            {pendingRequests.length > 0 && (
+              <div style={{ marginTop: '16px', padding: '10px 12px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px', textAlign: 'left', fontSize: '11px', color: '#92400e' }}>
+                <strong>⏳ Pending Approval:</strong>{' '}
+                {pendingRequests.map((r) => r.labName || r.labId).join(', ')} (awaiting PI approval in Personnel & Permissions).
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -936,7 +1269,7 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => signOut(auth)}
+                onClick={handleSignOut}
                 title="Sign Out"
                 className="tactile-action-btn"
                 style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', borderRadius: '6px', padding: '4px 8px', fontSize: '11px', fontWeight: '600', cursor: 'pointer' }}
@@ -1379,8 +1712,8 @@ export default function App() {
         </div>
       </main>
 
-      {/* 3. PERSISTENT LABMIND ASSISTANT */}
-      <LabMindChat currentLab={currentLab} user={user} role={role} />
+      {/* 3. PERSISTENT USER-ISOLATED LABMIND ASSISTANT */}
+      <LabMindChat key={`${user.uid}-${currentLab?.id || 'none'}`} currentLab={currentLab} user={user} role={role} />
 
       {/* 4. SWITCH / JOIN / CREATE LAB MODAL */}
       {showCreateLabModal && (
@@ -1412,82 +1745,49 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#495057', marginBottom: '6px' }}>
-                SWITCH ACTIVE WORKSPACE:
-              </label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '130px', overflowY: 'auto' }}>
-                {availableLabs.map((l) => (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() => {
-                      setCurrentLab(l);
-                      setShowCreateLabModal(false);
-                    }}
-                    className="tactile-pill-btn"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      border: currentLab?.id === l.id ? '2px solid #2d6a4f' : '1px solid #e9ecef',
-                      background: currentLab?.id === l.id ? '#e8f5e9' : '#ffffff',
-                      cursor: 'pointer',
-                      textAlign: 'left'
-                    }}
-                  >
-                    <span style={{ fontSize: '12px', fontWeight: currentLab?.id === l.id ? '700' : '500', color: '#212529' }}>
-                      🏢 {l.name}
-                    </span>
-                    {currentLab?.id === l.id && (
-                      <span style={{ fontSize: '10px', color: '#2d6a4f', fontWeight: '700' }}>Active</span>
-                    )}
-                  </button>
-                ))}
+            {availableLabs.length > 0 && (
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#495057', marginBottom: '6px' }}>
+                  SWITCH ACTIVE WORKSPACE:
+                </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '130px', overflowY: 'auto' }}>
+                  {availableLabs.map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => {
+                        setCurrentLab(l);
+                        setShowCreateLabModal(false);
+                      }}
+                      className="tactile-pill-btn"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        border: currentLab?.id === l.id ? '2px solid #2d6a4f' : '1px solid #e9ecef',
+                        background: currentLab?.id === l.id ? '#e8f5e9' : '#ffffff',
+                        cursor: 'pointer',
+                        textAlign: 'left'
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', fontWeight: currentLab?.id === l.id ? '700' : '500', color: '#212529' }}>
+                        🏢 {l.name}
+                      </span>
+                      {currentLab?.id === l.id && (
+                        <span style={{ fontSize: '10px', color: '#2d6a4f', fontWeight: '700' }}>Active</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Student Code Form */}
             <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const code = joinCodeInput.trim().toUpperCase();
-                if (!code) return;
-                setIsJoining(true);
-                setJoinStatusMsg('');
-
-                try {
-                  const q = query(collection(db, 'labs'));
-                  const snap = await getDocs(q);
-                  const found = snap.docs.find(d => d.data().joinCode === code);
-
-                  if (!found) {
-                    setJoinStatusMsg('❌ Invalid Join Code. Please verify with your lab instructor.');
-                    return;
-                  }
-
-                  await addDoc(collection(db, 'lab_members'), {
-                    labId: found.id,
-                    labName: found.data().name,
-                    uid: user.uid,
-                    email: user.email,
-                    displayName: user.displayName || user.email.split('@')[0],
-                    role: 'student',
-                    status: 'pending',
-                    createdAt: serverTimestamp()
-                  });
-
-                  setJoinStatusMsg('✓ Admission request sent! Awaiting instructor approval.');
-                  setJoinCodeInput('');
-                } catch (err) {
-                  setJoinStatusMsg('Error joining: ' + err.message);
-                } finally {
-                  setIsJoining(false);
-                }
-              }}
-              style={{ borderTop: '1px solid #f1f3f5', paddingTop: '12px', marginBottom: '12px' }}
+              onSubmit={handleJoinWithCodeSubmit}
+              style={{ borderTop: availableLabs.length > 0 ? '1px solid #f1f3f5' : 'none', paddingTop: availableLabs.length > 0 ? '12px' : '0', marginBottom: '12px' }}
             >
               <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#1d3557', marginBottom: '4px' }}>
                 STUDENT: JOIN WITH 6-CHAR CODE
@@ -1510,7 +1810,7 @@ export default function App() {
                 </button>
               </div>
               {joinStatusMsg && (
-                <div style={{ fontSize: '11px', marginTop: '6px', color: joinStatusMsg.startsWith('✓') ? '#2d6a4f' : '#e03131', fontWeight: '600' }}>
+                <div style={{ fontSize: '11px', marginTop: '6px', color: joinStatusMsg.startsWith('✓') ? '#2d6a4f' : joinStatusMsg.startsWith('⏳') ? '#b45309' : '#e03131', fontWeight: '600' }}>
                   {joinStatusMsg}
                 </div>
               )}
@@ -1518,42 +1818,7 @@ export default function App() {
 
             {/* Teacher Register Form */}
             <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!newLabName.trim()) return;
-                setIsCreatingLab(true);
-
-                const randomCode = 'LAB-' + Math.floor(100 + Math.random() * 900);
-
-                try {
-                  const docRef = await addDoc(collection(db, 'labs'), {
-                    name: newLabName.trim(),
-                    joinCode: randomCode,
-                    createdBy: user?.email || 'admin',
-                    ownerUid: user?.uid,
-                    createdAt: serverTimestamp()
-                  });
-
-                  await addDoc(collection(db, 'lab_members'), {
-                    labId: docRef.id,
-                    labName: newLabName.trim(),
-                    uid: user.uid,
-                    email: user.email,
-                    displayName: user.displayName || user.email.split('@')[0],
-                    role: 'teacher',
-                    status: 'active',
-                    createdAt: serverTimestamp()
-                  });
-
-                  setCurrentLab({ id: docRef.id, name: newLabName.trim(), joinCode: randomCode });
-                  setNewLabName('');
-                  setShowCreateLabModal(false);
-                } catch (err) {
-                  console.error('Error creating lab:', err);
-                } finally {
-                  setIsCreatingLab(false);
-                }
-              }}
+              onSubmit={(e) => handleCreateLabSubmit(e)}
               style={{ borderTop: '1px solid #f1f3f5', paddingTop: '12px' }}
             >
               <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#2d6a4f', marginBottom: '4px' }}>
@@ -1657,10 +1922,10 @@ export default function App() {
                     fontWeight: '700',
                     padding: '2px 8px',
                     borderRadius: '4px',
-                    background: currentLab?.createdBy === user?.email ? '#d8f3dc' : '#e7f5ff',
-                    color: currentLab?.createdBy === user?.email ? '#2d6a4f' : '#1971c2'
+                    background: isPI ? '#d8f3dc' : '#e7f5ff',
+                    color: isPI ? '#2d6a4f' : '#1971c2'
                   }}>
-                    {currentLab?.createdBy === user?.email ? '🎓 Faculty / Principal Investigator' : '🔬 Student Trainee / Researcher'}
+                    {isPI ? '🎓 Faculty / Principal Investigator' : '🔬 Student Trainee / Researcher'}
                   </span>
                 </div>
               </div>
@@ -1699,7 +1964,7 @@ export default function App() {
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   type="button"
-                  onClick={() => signOut(auth)}
+                  onClick={handleSignOut}
                   className="tactile-action-btn"
                   style={{ background: '#fff5f5', border: '1px solid #ffe3e3', color: '#e03131', borderRadius: '6px', padding: '8px 12px', fontSize: '11px', fontWeight: '600', cursor: 'pointer' }}
                 >
