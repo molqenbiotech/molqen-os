@@ -74,7 +74,7 @@ function validateSixDigitPin(pin) {
 }
 
 /**
- * Reusable 6-box auto-advancing numeric PIN input component with paste & visibility toggle.
+ * Reusable 6-box auto-advancing tactile light-mode numeric PIN input with paste & visibility toggle.
  */
 function SixDigitPinBoxes({ label, value, onChange, showPin, onToggleShow, idPrefix, autoFocus = false }) {
   const inputRefs = useRef([]);
@@ -88,7 +88,6 @@ function SixDigitPinBoxes({ label, value, onChange, showPin, onToggleShow, idPre
       return;
     }
 
-    // Handle multi-digit paste/autofill
     if (clean.length > 1) {
       const pasted = clean.slice(0, 6);
       onChange(pasted);
@@ -136,27 +135,33 @@ function SixDigitPinBoxes({ label, value, onChange, showPin, onToggleShow, idPre
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-        <label style={labelStyle}>
-          {label} <span style={{ color: '#f87171' }}>*</span>
+        <label style={{ ...labelStyle, marginBottom: 0 }}>
+          {label} <span style={{ color: '#E11D48' }}>*</span>
         </label>
         <button
           type="button"
           onClick={onToggleShow}
+          className="molqen-light-subtle-btn"
           style={{
-            background: 'rgba(148, 163, 184, 0.14)',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-            color: '#cbd5e1',
-            borderRadius: '6px',
-            padding: '3px 9px',
+            background: '#FFFFFF',
+            border: '1px solid #E2E8F0',
+            color: '#475569',
+            borderRadius: '8px',
+            padding: '4px 10px',
             fontSize: '11px',
-            fontWeight: '600',
-            cursor: 'pointer'
+            fontWeight: '500',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            transition: 'all 0.15s ease'
           }}
         >
-          {showPin ? '🙈 Hide PIN' : '👁️ Show PIN'}
+          <span>{showPin ? '🙈' : '👁️'}</span>
+          <span>{showPin ? 'Hide' : 'Show'}</span>
         </button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '8px' }} onPaste={handlePaste}>
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }} onPaste={handlePaste}>
         {digits.map((digit, idx) => (
           <input
             key={`${idPrefix}-${idx}`}
@@ -170,18 +175,18 @@ function SixDigitPinBoxes({ label, value, onChange, showPin, onToggleShow, idPre
             value={digit}
             onChange={(e) => handleDigitChange(idx, e.target.value)}
             onKeyDown={(e) => handleKeyDown(idx, e)}
-            className="molqen-pin-box"
+            className="molqen-pin-box-light"
             style={{
-              width: '100%',
-              height: '48px',
+              width: '48px',
+              height: '52px',
               textAlign: 'center',
-              fontSize: '20px',
-              fontWeight: '800',
+              fontSize: '18px',
+              fontWeight: '600',
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-              color: '#f8fafc',
-              background: digit ? 'rgba(16, 185, 129, 0.14)' : 'rgba(15, 23, 42, 0.72)',
-              border: digit ? '1.5px solid #10b981' : '1px solid rgba(148, 163, 184, 0.28)',
-              borderRadius: '10px',
+              color: '#0F172A',
+              background: digit ? '#FFFFFF' : '#F8FAFC',
+              border: digit ? '1px solid #0D9488' : '1px solid #E2E8F0',
+              borderRadius: '12px',
               outline: 'none',
               boxSizing: 'border-box',
               transition: 'all 0.15s ease'
@@ -348,7 +353,6 @@ export default function StudentOnboardingModal({
   const executeSave = async () => {
     setErrorMsg('');
 
-    // Validate required academic fields
     if (!fullLegalName.trim()) {
       setErrorMsg('Full Legal Name is required.');
       return;
@@ -366,7 +370,6 @@ export default function StudentOnboardingModal({
       return;
     }
 
-    // Validate 6-digit PIN if required / enabled
     if (shouldUpdatePin) {
       const check = validateSixDigitPin(pinValue);
       if (!check.valid) {
@@ -382,7 +385,6 @@ export default function StudentOnboardingModal({
     setSubmitting(true);
 
     try {
-      // 1. Apply 6-digit numeric password to Firebase Auth (never saved in plaintext to Firestore)
       if (shouldUpdatePin) {
         try {
           await applyPinCredentialToAuth();
@@ -399,7 +401,6 @@ export default function StudentOnboardingModal({
         }
       }
 
-      // 2. Sync display name on Firebase Auth user
       const finalBenchName = benchName.trim() || fullLegalName.trim();
       try {
         await updateProfile(user, { displayName: finalBenchName });
@@ -407,7 +408,6 @@ export default function StudentOnboardingModal({
         console.warn('Auth displayName sync notice:', profErr);
       }
 
-      // 3. Persist academic profile + PIN metadata (ZERO plaintext PIN) to Firestore users/{uid}
       const profilePayload = {
         uid: user.uid,
         email: user.email || '',
@@ -460,75 +460,92 @@ export default function StudentOnboardingModal({
     await executeSave();
   };
 
+  const completedRequiredCount =
+    (fullLegalName.trim() ? 1 : 0) +
+    (universityName.trim() ? 1 : 0) +
+    (!shouldUpdatePin || (pinValidation.valid && pinsMatch) ? 1 : 0);
+
   return (
     <div
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 35000,
-        background: 'radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.18) 0%, #071917 55%, #040d0c 100%)',
-        backdropFilter: 'blur(18px)',
-        WebkitBackdropFilter: 'blur(18px)',
+        backgroundColor: '#F8FAFC',
+        backgroundImage: 'radial-gradient(circle at top, #EFF6FF 0%, #F8FAFC 70%)',
         overflowY: 'auto',
-        padding: '28px 16px 48px 16px',
+        colorScheme: 'light',
         fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif',
-        color: '#f8fafc'
+        color: '#0F172A'
       }}
     >
-      <div style={{ maxWidth: '880px', margin: '0 auto' }}>
-        {/* Header Bar */}
+      <div
+        style={{
+          maxWidth: '768px',
+          margin: '0 auto',
+          padding: '40px 20px 32px 20px',
+          boxSizing: 'border-box'
+        }}
+      >
+        {/* Top Header Card */}
         <div
           style={{
-            background: 'rgba(15, 23, 42, 0.72)',
-            border: '1px solid rgba(52, 211, 153, 0.24)',
-            borderRadius: '20px',
-            padding: '22px 26px',
-            marginBottom: '20px',
+            ...cardStyle,
+            padding: '24px 28px',
+            marginBottom: '24px',
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '14px',
-            boxShadow: '0 20px 45px -15px rgba(0, 0, 0, 0.5)'
+            gap: '16px'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
             <div
               style={{
-                width: '48px',
-                height: '48px',
-                borderRadius: '14px',
-                background: 'linear-gradient(135deg, #10b981 0%, #0d9488 100%)',
+                width: '46px',
+                height: '46px',
+                borderRadius: '12px',
+                background: '#F0FDFA',
+                border: '1px solid rgba(153, 246, 228, 0.85)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '24px',
-                boxShadow: '0 8px 20px rgba(16, 185, 129, 0.35)'
+                fontSize: '22px',
+                flexShrink: 0
               }}
             >
               🧬
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <h1 style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#ffffff', letterSpacing: '-0.02em' }}>
-                  {isEditMode ? 'Researcher Profile & Security PIN' : 'Complete Your MOLQEN Researcher Identity'}
+                <h1
+                  style={{
+                    margin: 0,
+                    fontSize: '20px',
+                    fontWeight: '600',
+                    color: '#0F172A',
+                    letterSpacing: '-0.02em'
+                  }}
+                >
+                  {isEditMode ? 'Researcher Profile & Security PIN' : 'Researcher Identity & Bench Setup'}
                 </h1>
                 <span
                   style={{
-                    fontSize: '10px',
-                    fontWeight: '800',
-                    padding: '3px 9px',
+                    fontSize: '11px',
+                    fontWeight: '600',
+                    padding: '2px 9px',
                     borderRadius: '20px',
-                    background: 'rgba(16, 185, 129, 0.16)',
-                    color: '#34d399',
-                    border: '1px solid rgba(52, 211, 153, 0.35)'
+                    background: '#F0F9FF',
+                    color: '#0369A1',
+                    border: '1px solid rgba(186, 230, 253, 0.9)'
                   }}
                 >
-                  {isEditMode ? 'PROFILE SETTINGS' : 'MANDATORY ONBOARDING'}
+                  {isEditMode ? 'Verified ID Settings' : 'Required Onboarding'}
                 </span>
               </div>
-              <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#94a3b8' }}>
-                Authenticated as <strong style={{ color: '#e2e8f0' }}>{user?.email}</strong> • Required for GLP sign-offs & fast 6-digit bench login
+              <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B', lineHeight: '1.45' }}>
+                Signed in as <strong style={{ color: '#334155' }}>{user?.email}</strong> • Required for GLP audit trails and 6-digit bench login
               </p>
             </div>
           </div>
@@ -538,16 +555,8 @@ export default function StudentOnboardingModal({
               <button
                 type="button"
                 onClick={onClose}
-                style={{
-                  background: 'rgba(148, 163, 184, 0.14)',
-                  border: '1px solid rgba(148, 163, 184, 0.28)',
-                  color: '#e2e8f0',
-                  borderRadius: '10px',
-                  padding: '8px 14px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: 'pointer'
-                }}
+                className="molqen-light-subtle-btn"
+                style={secondaryHeaderBtnStyle}
               >
                 ← Back to Bench
               </button>
@@ -556,16 +565,8 @@ export default function StudentOnboardingModal({
               <button
                 type="button"
                 onClick={onSignOut}
-                style={{
-                  background: 'rgba(239, 68, 68, 0.14)',
-                  border: '1px solid rgba(248, 113, 113, 0.35)',
-                  color: '#fca5a5',
-                  borderRadius: '10px',
-                  padding: '8px 14px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: 'pointer'
-                }}
+                className="molqen-light-subtle-btn"
+                style={secondaryHeaderBtnStyle}
               >
                 Switch Account
               </button>
@@ -574,40 +575,50 @@ export default function StudentOnboardingModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           {/* Global Error / Re-Auth Callout */}
           {errorMsg && (
             <div
               style={{
-                background: 'rgba(127, 29, 29, 0.72)',
-                border: '1px solid rgba(248, 113, 113, 0.5)',
+                background: '#FFF1F2',
+                border: '1px solid #FECDD3',
                 borderRadius: '14px',
                 padding: '14px 18px',
-                color: '#fecaca',
+                color: '#9F1239',
                 fontSize: '13px',
                 lineHeight: '1.5'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '700' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600' }}>
                 <span>⚠️</span>
                 <span>{errorMsg}</span>
               </div>
 
               {needsRecentLogin && (
-                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(248, 113, 113, 0.25)', display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+                <div
+                  style={{
+                    marginTop: '12px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid #FECDD3',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    alignItems: 'center'
+                  }}
+                >
                   {hasGoogleProvider && (
                     <button
                       type="button"
                       onClick={handleGoogleReauthAndSave}
                       disabled={submitting}
                       style={{
-                        background: '#ffffff',
-                        color: '#0f172a',
-                        border: 'none',
-                        borderRadius: '8px',
+                        background: '#FFFFFF',
+                        color: '#0F172A',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '10px',
                         padding: '8px 14px',
                         fontSize: '12px',
-                        fontWeight: '700',
+                        fontWeight: '600',
                         cursor: 'pointer'
                       }}
                     >
@@ -621,20 +632,21 @@ export default function StudentOnboardingModal({
                         placeholder="Enter current password to verify"
                         value={reauthPassword}
                         onChange={(e) => setReauthPassword(e.target.value)}
-                        style={{ ...inputStyle, flex: 1, padding: '8px 12px', height: '36px' }}
+                        className="molqen-light-input"
+                        style={{ ...inputStyle, flex: 1, height: '38px' }}
                       />
                       <button
                         type="button"
                         onClick={handlePasswordReauthAndSave}
                         disabled={submitting}
                         style={{
-                          background: '#10b981',
-                          color: '#042f2e',
+                          background: '#0D9488',
+                          color: '#FFFFFF',
                           border: 'none',
-                          borderRadius: '8px',
-                          padding: '8px 14px',
+                          borderRadius: '10px',
+                          padding: '9px 14px',
                           fontSize: '12px',
-                          fontWeight: '700',
+                          fontWeight: '600',
                           cursor: 'pointer',
                           whiteSpace: 'nowrap'
                         }}
@@ -651,17 +663,19 @@ export default function StudentOnboardingModal({
           {/* SECTION A: PERSONAL & IDENTITY DETAILS */}
           <section style={cardStyle}>
             <div style={sectionHeaderStyle}>
-              <span style={sectionBadgeStyle}>SECTION A</span>
+              <span style={sectionBadgeStyle}>Section A</span>
               <div>
                 <h2 style={sectionTitleStyle}>Personal & Identity Details</h2>
-                <p style={sectionSubtitleStyle}>Used on electronic lab notebook signatures, audit logs, and custody handovers.</p>
+                <p style={sectionSubtitleStyle}>
+                  Used on electronic lab notebook signatures, audit logs, and custody handovers.
+                </p>
               </div>
             </div>
 
             <div style={gridTwoCol}>
               <div>
                 <label style={labelStyle}>
-                  Full Legal Name <span style={{ color: '#f87171' }}>*</span>
+                  Full Legal Name <span style={{ color: '#E11D48' }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -669,7 +683,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. Piyush Kumar Mandal"
                   value={fullLegalName}
                   onChange={(e) => handleFullLegalNameChange(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -684,7 +698,7 @@ export default function StudentOnboardingModal({
                     setBenchEditedManually(true);
                     setBenchName(e.target.value);
                   }}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
                 <span style={helperStyle}>Auto-filled from legal name; editable anytime.</span>
@@ -696,7 +710,7 @@ export default function StudentOnboardingModal({
                   type="date"
                   value={dateOfBirth}
                   onChange={(e) => setDateOfBirth(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -706,7 +720,7 @@ export default function StudentOnboardingModal({
                 <select
                   value={gender}
                   onChange={(e) => setGender(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 >
                   <option value="">Prefer not to say</option>
@@ -717,36 +731,69 @@ export default function StudentOnboardingModal({
                 </select>
               </div>
 
+              {/* Unified Country Code + Phone Number Pill Group */}
               <div>
                 <label style={labelStyle}>Contact Phone Number</label>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div className="molqen-phone-group">
                   <select
                     value={countryCode}
                     onChange={(e) => setCountryCode(e.target.value)}
-                    style={{ ...inputStyle, width: '92px', flexShrink: 0 }}
+                    aria-label="Country code"
+                    style={{
+                      height: '100%',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#0F172A',
+                      fontSize: '13px',
+                      fontWeight: '600',
+                      padding: '0 10px 0 12px',
+                      outline: 'none',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
                   >
                     {COUNTRY_CODES.map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
+                  <div style={{ width: '1px', height: '22px', background: '#E2E8F0', flexShrink: 0 }} />
                   <input
                     type="tel"
                     placeholder="98765 43210"
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value.replace(/[^\d\s-]/g, ''))}
-                    className="molqen-onboard-input"
-                    style={{ ...inputStyle, flex: 1 }}
+                    style={{
+                      flex: 1,
+                      height: '100%',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#0F172A',
+                      fontSize: '13.5px',
+                      padding: '0 14px',
+                      outline: 'none',
+                      minWidth: 0
+                    }}
                   />
                 </div>
               </div>
 
               <div>
-                <label style={labelStyle}>Institutional / University Email (Verified)</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <label style={{ ...labelStyle, marginBottom: 0 }}>Institutional / University Email</label>
+                  <span style={{ fontSize: '10px', fontWeight: '600', background: '#F0F9FF', color: '#0369A1', padding: '1px 7px', borderRadius: '10px' }}>
+                    Verified
+                  </span>
+                </div>
                 <input
                   type="email"
                   readOnly
                   value={user?.email || ''}
-                  style={{ ...inputStyle, background: 'rgba(15, 23, 42, 0.45)', color: '#94a3b8', cursor: 'not-allowed' }}
+                  style={{
+                    ...inputStyle,
+                    background: '#F1F5F9',
+                    color: '#64748B',
+                    cursor: 'not-allowed'
+                  }}
                 />
               </div>
 
@@ -757,7 +804,7 @@ export default function StudentOnboardingModal({
                   placeholder="personal.backup@domain.com"
                   value={secondaryEmail}
                   onChange={(e) => setSecondaryEmail(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -767,17 +814,19 @@ export default function StudentOnboardingModal({
           {/* SECTION B: ACADEMIC & INSTITUTIONAL DETAILS */}
           <section style={cardStyle}>
             <div style={sectionHeaderStyle}>
-              <span style={sectionBadgeStyle}>SECTION B</span>
+              <span style={sectionBadgeStyle}>Section B</span>
               <div>
                 <h2 style={sectionTitleStyle}>Academic & Institutional Details</h2>
-                <p style={sectionSubtitleStyle}>Affiliated university, degree track, cohort year, and enrollment credentials.</p>
+                <p style={sectionSubtitleStyle}>
+                  Affiliated university, degree track, cohort year, and enrollment credentials.
+                </p>
               </div>
             </div>
 
             <div style={gridTwoCol}>
               <div>
                 <label style={labelStyle}>
-                  University / Institute Name <span style={{ color: '#f87171' }}>*</span>
+                  University / Institute Name <span style={{ color: '#E11D48' }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -785,7 +834,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. Amity University / IISER Kolkata"
                   value={universityName}
                   onChange={(e) => setUniversityName(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -797,7 +846,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. Amity Institute of Biotechnology"
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -807,7 +856,7 @@ export default function StudentOnboardingModal({
                 <select
                   value={degreeSelection}
                   onChange={(e) => setDegreeSelection(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 >
                   {DEGREE_OPTIONS.map((opt) => (
@@ -819,7 +868,7 @@ export default function StudentOnboardingModal({
               {degreeSelection === 'Other (Custom)' ? (
                 <div>
                   <label style={labelStyle}>
-                    Specify Custom Degree / Program <span style={{ color: '#f87171' }}>*</span>
+                    Specify Custom Degree / Program <span style={{ color: '#E11D48' }}>*</span>
                   </label>
                   <input
                     type="text"
@@ -827,7 +876,7 @@ export default function StudentOnboardingModal({
                     placeholder="e.g. Integrated M.Sc. Life Sciences"
                     value={customDegree}
                     onChange={(e) => setCustomDegree(e.target.value)}
-                    className="molqen-onboard-input"
+                    className="molqen-light-input"
                     style={inputStyle}
                   />
                 </div>
@@ -839,7 +888,7 @@ export default function StudentOnboardingModal({
                     placeholder="e.g. Molecular Biology, Computational Biology"
                     value={specialization}
                     onChange={(e) => setSpecialization(e.target.value)}
-                    className="molqen-onboard-input"
+                    className="molqen-light-input"
                     style={inputStyle}
                   />
                 </div>
@@ -853,7 +902,7 @@ export default function StudentOnboardingModal({
                     placeholder="e.g. Molecular Biology, Computational Biology, Bioprocess Engineering, Microbiology"
                     value={specialization}
                     onChange={(e) => setSpecialization(e.target.value)}
-                    className="molqen-onboard-input"
+                    className="molqen-light-input"
                     style={inputStyle}
                   />
                 </div>
@@ -866,7 +915,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. Semester 6 / Year 3"
                   value={semesterYear}
                   onChange={(e) => setSemesterYear(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -880,7 +929,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. 2027"
                   value={graduationYear}
                   onChange={(e) => setGraduationYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -892,7 +941,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. A123456789 or EMP-BIO-042"
                   value={enrollmentId}
                   onChange={(e) => setEnrollmentId(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -902,10 +951,12 @@ export default function StudentOnboardingModal({
           {/* SECTION C: LABORATORY & RESEARCH CONTEXT */}
           <section style={cardStyle}>
             <div style={sectionHeaderStyle}>
-              <span style={sectionBadgeStyle}>SECTION C</span>
+              <span style={sectionBadgeStyle}>Section C</span>
               <div>
                 <h2 style={sectionTitleStyle}>Laboratory & Research Context</h2>
-                <p style={sectionSubtitleStyle}>Scopes LabMind AI recommendations, biosafety checks, and thesis offboarding metadata.</p>
+                <p style={sectionSubtitleStyle}>
+                  Scopes LabMind AI recommendations, biosafety checks, and thesis offboarding metadata.
+                </p>
               </div>
             </div>
 
@@ -917,7 +968,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. Structural Proteomics & Bioprocess Lab"
                   value={assignedLabName}
                   onChange={(e) => setAssignedLabName(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -927,7 +978,7 @@ export default function StudentOnboardingModal({
                 <select
                   value={biosafetyLevel}
                   onChange={(e) => setBiosafetyLevel(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 >
                   <option value="BSL-1">BSL-1 (Standard Microbiological Bench)</option>
@@ -943,7 +994,7 @@ export default function StudentOnboardingModal({
                   placeholder="e.g. Prof. R. Venkatesh"
                   value={supervisorName}
                   onChange={(e) => setSupervisorName(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -955,7 +1006,7 @@ export default function StudentOnboardingModal({
                   placeholder="pi@university.edu"
                   value={supervisorEmail}
                   onChange={(e) => setSupervisorEmail(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -963,7 +1014,7 @@ export default function StudentOnboardingModal({
               {/* Research Focus Tags */}
               <div style={{ gridColumn: '1 / -1' }}>
                 <label style={labelStyle}>Primary Research Focus / Keywords</label>
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
                   <input
                     type="text"
                     placeholder="Type a keyword (e.g. CRISPR) and press Enter..."
@@ -975,20 +1026,21 @@ export default function StudentOnboardingModal({
                         handleAddKeyword();
                       }
                     }}
-                    className="molqen-onboard-input"
+                    className="molqen-light-input"
                     style={{ ...inputStyle, flex: 1 }}
                   />
                   <button
                     type="button"
                     onClick={() => handleAddKeyword()}
                     style={{
-                      background: 'rgba(16, 185, 129, 0.2)',
-                      border: '1px solid rgba(52, 211, 153, 0.45)',
-                      color: '#6ee7b7',
-                      borderRadius: '10px',
+                      background: '#F0FDFA',
+                      border: '1px solid rgba(153, 246, 228, 0.9)',
+                      color: '#0F766E',
+                      borderRadius: '12px',
                       padding: '0 16px',
+                      height: '44px',
                       fontSize: '12px',
-                      fontWeight: '700',
+                      fontWeight: '600',
                       cursor: 'pointer',
                       whiteSpace: 'nowrap'
                     }}
@@ -997,9 +1049,8 @@ export default function StudentOnboardingModal({
                   </button>
                 </div>
 
-                {/* Active Keyword Chips */}
                 {keywords.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
                     {keywords.map((tag) => (
                       <span
                         key={tag}
@@ -1007,13 +1058,13 @@ export default function StudentOnboardingModal({
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '6px',
-                          background: 'rgba(16, 185, 129, 0.2)',
-                          border: '1px solid rgba(52, 211, 153, 0.45)',
-                          color: '#a7f3d0',
+                          background: '#F0FDFA',
+                          border: '1px solid rgba(153, 246, 228, 0.9)',
+                          color: '#0F766E',
                           borderRadius: '20px',
                           padding: '4px 10px',
-                          fontSize: '11px',
-                          fontWeight: '700'
+                          fontSize: '11.5px',
+                          fontWeight: '600'
                         }}
                       >
                         <span>{tag}</span>
@@ -1023,7 +1074,7 @@ export default function StudentOnboardingModal({
                           style={{
                             background: 'transparent',
                             border: 'none',
-                            color: '#6ee7b7',
+                            color: '#0D9488',
                             cursor: 'pointer',
                             fontSize: '12px',
                             padding: 0,
@@ -1037,21 +1088,22 @@ export default function StudentOnboardingModal({
                   </div>
                 )}
 
-                {/* Quick Suggest Chips */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                  <span style={{ fontSize: '11px', color: '#64748b' }}>Quick add:</span>
+                  <span style={{ fontSize: '11px', color: '#64748B' }}>Quick add:</span>
                   {SUGGESTED_KEYWORDS.filter((s) => !keywords.includes(s)).map((sug) => (
                     <button
                       key={sug}
                       type="button"
                       onClick={() => handleAddKeyword(sug)}
+                      className="molqen-light-subtle-btn"
                       style={{
-                        background: 'rgba(30, 41, 59, 0.8)',
-                        border: '1px dashed rgba(148, 163, 184, 0.3)',
-                        color: '#94a3b8',
+                        background: '#F8FAFC',
+                        border: '1px dashed #CBD5E1',
+                        color: '#475569',
                         borderRadius: '14px',
-                        padding: '3px 9px',
-                        fontSize: '10.5px',
+                        padding: '3px 10px',
+                        fontSize: '11px',
+                        fontWeight: '500',
                         cursor: 'pointer'
                       }}
                     >
@@ -1069,8 +1121,8 @@ export default function StudentOnboardingModal({
                   placeholder="0000-0000-0000-0000"
                   value={orcidId}
                   onChange={(e) => setOrcidId(formatOrcidInput(e.target.value))}
-                  className="molqen-onboard-input"
-                  style={{ ...inputStyle, fontFamily: 'monospace' }}
+                  className="molqen-light-input"
+                  style={{ ...inputStyle, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
                 />
               </div>
 
@@ -1081,7 +1133,7 @@ export default function StudentOnboardingModal({
                   placeholder="https://scholar.google.com/citations?user=..."
                   value={profileUrl}
                   onChange={(e) => setProfileUrl(e.target.value)}
-                  className="molqen-onboard-input"
+                  className="molqen-light-input"
                   style={inputStyle}
                 />
               </div>
@@ -1092,19 +1144,17 @@ export default function StudentOnboardingModal({
           <section
             style={{
               ...cardStyle,
-              border: '1px solid rgba(16, 185, 129, 0.4)',
-              background: 'linear-gradient(145deg, rgba(6, 78, 59, 0.35) 0%, rgba(15, 23, 42, 0.85) 100%)'
+              border: '1px solid rgba(13, 148, 136, 0.28)',
+              background: 'linear-gradient(180deg, #FFFFFF 0%, #F0FDFA 100%)'
             }}
           >
             <div style={{ ...sectionHeaderStyle, justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                <span style={{ ...sectionBadgeStyle, background: 'rgba(16, 185, 129, 0.25)', color: '#6ee7b7' }}>
-                  SECURITY CREDENTIALS
-                </span>
+                <span style={sectionBadgeStyle}>Security PIN</span>
                 <div>
                   <h2 style={sectionTitleStyle}>6-Digit Numeric Bench Password (PIN)</h2>
                   <p style={sectionSubtitleStyle}>
-                    Set your numbers-only 6-digit login password for fast, friction-free bench sign-ins via Firebase Auth.
+                    Set a numbers-only 6-digit login PIN for fast bench sign-ins via Firebase Auth.
                   </p>
                 </div>
               </div>
@@ -1118,13 +1168,13 @@ export default function StudentOnboardingModal({
                     setConfirmPinValue('');
                   }}
                   style={{
-                    background: shouldUpdatePin ? 'rgba(248, 113, 113, 0.16)' : 'rgba(16, 185, 129, 0.18)',
-                    border: `1px solid ${shouldUpdatePin ? 'rgba(248, 113, 113, 0.4)' : 'rgba(52, 211, 153, 0.4)'}`,
-                    color: shouldUpdatePin ? '#fca5a5' : '#6ee7b7',
-                    borderRadius: '8px',
-                    padding: '6px 12px',
-                    fontSize: '11.5px',
-                    fontWeight: '700',
+                    background: shouldUpdatePin ? '#FFF1F2' : '#F0FDFA',
+                    border: `1px solid ${shouldUpdatePin ? '#FECDD3' : 'rgba(153, 246, 228, 0.9)'}`,
+                    color: shouldUpdatePin ? '#BE123C' : '#0F766E',
+                    borderRadius: '10px',
+                    padding: '7px 12px',
+                    fontSize: '12px',
+                    fontWeight: '600',
                     cursor: 'pointer'
                   }}
                 >
@@ -1134,8 +1184,8 @@ export default function StudentOnboardingModal({
             </div>
 
             {shouldUpdatePin ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                <div style={gridTwoCol}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
                   <SixDigitPinBoxes
                     label="Create 6-Digit Numeric Password"
                     value={pinValue}
@@ -1158,126 +1208,191 @@ export default function StudentOnboardingModal({
                 {/* Live Validation Rules Feedback */}
                 <div
                   style={{
-                    background: 'rgba(15, 23, 42, 0.65)',
-                    border: '1px solid rgba(148, 163, 184, 0.2)',
-                    borderRadius: '10px',
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '12px',
                     padding: '12px 14px',
-                    fontSize: '11.5px',
+                    fontSize: '12px',
                     display: 'flex',
                     flexWrap: 'wrap',
                     gap: '14px',
                     alignItems: 'center'
                   }}
                 >
-                  <span style={{ color: /^\d{6}$/.test(pinValue) ? '#34d399' : '#94a3b8', fontWeight: '600' }}>
+                  <span style={{ color: /^\d{6}$/.test(pinValue) ? '#0D9488' : '#64748B', fontWeight: '500' }}>
                     {/^\d{6}$/.test(pinValue) ? '✓' : '○'} Exactly 6 digits (0–9 only)
                   </span>
-                  <span style={{ color: pinValue.length === 6 && pinValidation.valid ? '#34d399' : '#94a3b8', fontWeight: '600' }}>
+                  <span style={{ color: pinValue.length === 6 && pinValidation.valid ? '#0D9488' : '#64748B', fontWeight: '500' }}>
                     {pinValue.length === 6 && pinValidation.valid ? '✓' : '○'} No weak patterns (111111, 123456, 654321)
                   </span>
-                  <span style={{ color: pinValue.length === 6 && pinsMatch ? '#34d399' : '#94a3b8', fontWeight: '600' }}>
+                  <span style={{ color: pinValue.length === 6 && pinsMatch ? '#0D9488' : '#64748B', fontWeight: '500' }}>
                     {pinValue.length === 6 && pinsMatch ? '✓' : '○'} PINs match
                   </span>
                 </div>
 
                 {pinValue.length === 6 && !pinValidation.valid && (
-                  <div style={{ color: '#fca5a5', fontSize: '12px', fontWeight: '600' }}>
+                  <div style={{ color: '#BE123C', fontSize: '12px', fontWeight: '600' }}>
                     ⚠️ {pinValidation.message}
                   </div>
                 )}
                 {confirmPinValue.length === 6 && !pinsMatch && (
-                  <div style={{ color: '#fca5a5', fontSize: '12px', fontWeight: '600' }}>
+                  <div style={{ color: '#BE123C', fontSize: '12px', fontWeight: '600' }}>
                     ⚠️ Confirmation PIN does not match.
                   </div>
                 )}
 
-                <div style={{ fontSize: '11px', color: '#94a3b8', lineHeight: '1.5' }}>
-                  🔒 <strong>Zero-Plaintext Guarantee:</strong> Your 6-digit PIN is bound directly to your encrypted Firebase Authentication credential and is never stored in plaintext inside Firestore.
+                <div style={{ fontSize: '11.5px', color: '#64748B', lineHeight: '1.5' }}>
+                  🔒 <strong>Zero-Plaintext Guarantee:</strong> Your 6-digit PIN is bound directly to your Firebase Authentication credential and is never stored in plaintext inside Firestore.
                 </div>
               </div>
             ) : (
               <div
                 style={{
-                  background: 'rgba(16, 185, 129, 0.12)',
-                  border: '1px solid rgba(52, 211, 153, 0.3)',
-                  borderRadius: '10px',
+                  background: '#F0F9FF',
+                  border: '1px solid rgba(186, 230, 253, 0.9)',
+                  borderRadius: '12px',
                   padding: '12px 16px',
-                  fontSize: '12px',
-                  color: '#a7f3d0',
+                  fontSize: '12.5px',
+                  color: '#0369A1',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '10px'
                 }}
               >
                 <span>✓</span>
-                <span>Your 6-digit numeric login PIN is active on Firebase Auth. Click <strong>Reset 6-Digit PIN</strong> above if you wish to change it.</span>
+                <span>
+                  Your 6-digit numeric login PIN is active on Firebase Auth. Click <strong>Reset 6-Digit PIN</strong> above if you wish to change it.
+                </span>
               </div>
             )}
           </section>
 
-          {/* Sticky Submit Footer */}
+          {/* STICKY BOTTOM ACTION BAR */}
           <div
             style={{
+              position: 'sticky',
+              bottom: '16px',
+              zIndex: 10,
+              background: 'rgba(255, 255, 255, 0.94)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              border: '1px solid rgba(226, 232, 240, 0.9)',
+              borderRadius: '16px',
+              padding: '14px 20px',
+              boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 4px 6px -2px rgba(15, 23, 42, 0.04)',
               display: 'flex',
-              justifyContent: 'flex-end',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
               alignItems: 'center',
-              gap: '12px',
-              paddingTop: '6px'
+              gap: '12px'
             }}
           >
-            {isEditMode && onClose && (
-              <button
-                type="button"
-                onClick={onClose}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <span
                 style={{
-                  background: 'rgba(148, 163, 184, 0.14)',
-                  border: '1px solid rgba(148, 163, 184, 0.3)',
-                  color: '#e2e8f0',
-                  borderRadius: '12px',
-                  padding: '13px 20px',
-                  fontSize: '13px',
-                  fontWeight: '700',
-                  cursor: 'pointer'
+                  fontSize: '11px',
+                  fontWeight: '600',
+                  padding: '3px 9px',
+                  borderRadius: '20px',
+                  background: completedRequiredCount === 3 ? '#F0FDFA' : '#F8FAFC',
+                  color: completedRequiredCount === 3 ? '#0F766E' : '#475569',
+                  border: `1px solid ${completedRequiredCount === 3 ? 'rgba(153, 246, 228, 0.85)' : '#E2E8F0'}`
                 }}
               >
-                Cancel
+                {completedRequiredCount}/3 Required Ready
+              </span>
+              <span style={{ fontSize: '12px', color: '#64748B' }}>
+                Step 1 of 1 • Required fields marked <span style={{ color: '#E11D48', fontWeight: '600' }}>*</span>
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {isEditMode && onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="molqen-light-subtle-btn"
+                  style={secondaryHeaderBtnStyle}
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="molqen-light-primary-btn"
+                style={{
+                  background: '#0D9488',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  borderRadius: '12px',
+                  padding: '12px 24px',
+                  fontSize: '13.5px',
+                  fontWeight: '500',
+                  cursor: submitting ? 'not-allowed' : 'pointer',
+                  boxShadow: '0 1px 2px rgba(13, 148, 136, 0.25)',
+                  opacity: submitting ? 0.75 : 1,
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                {submitting
+                  ? 'Saving Profile...'
+                  : isEditMode
+                  ? 'Save Profile & PIN Changes →'
+                  : 'Complete Setup & Enter Bench →'}
               </button>
-            )}
-            <button
-              type="submit"
-              disabled={submitting}
-              style={{
-                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '12px',
-                padding: '14px 28px',
-                fontSize: '14px',
-                fontWeight: '800',
-                cursor: submitting ? 'not-allowed' : 'pointer',
-                boxShadow: '0 8px 24px -4px rgba(16, 185, 129, 0.45)',
-                opacity: submitting ? 0.75 : 1
-              }}
-            >
-              {submitting
-                ? 'Encrypting & Saving Profile...'
-                : isEditMode
-                ? 'Save Profile & Security Changes →'
-                : 'Complete Onboarding & Enter MOLQEN Bench →'}
-            </button>
+            </div>
           </div>
         </form>
       </div>
 
       <style>{`
-        .molqen-onboard-input:focus {
-          border-color: #10b981 !important;
-          box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22) !important;
+        .molqen-light-input:hover:not(:disabled):not(:read-only) {
+          background: #FFFFFF !important;
+          border-color: #CBD5E1 !important;
         }
-        .molqen-pin-box:focus {
-          border-color: #34d399 !important;
-          box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28) !important;
-          background: rgba(16, 185, 129, 0.2) !important;
+        .molqen-light-input:focus {
+          background: #FFFFFF !important;
+          border-color: #14B8A6 !important;
+          box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.12) !important;
+        }
+        .molqen-light-input::placeholder {
+          color: #94A3B8;
+        }
+        .molqen-phone-group {
+          display: flex;
+          align-items: center;
+          height: 44px;
+          border-radius: 12px;
+          border: 1px solid #E2E8F0;
+          background: rgba(248, 250, 252, 0.7);
+          overflow: hidden;
+          transition: all 0.15s ease;
+        }
+        .molqen-phone-group:hover {
+          background: #FFFFFF;
+          border-color: #CBD5E1;
+        }
+        .molqen-phone-group:focus-within {
+          background: #FFFFFF;
+          border-color: #14B8A6;
+          box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.12);
+        }
+        .molqen-pin-box-light:hover {
+          background: #FFFFFF !important;
+          border-color: #CBD5E1 !important;
+        }
+        .molqen-pin-box-light:focus {
+          background: #FFFFFF !important;
+          border-color: #14B8A6 !important;
+          box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.12) !important;
+        }
+        .molqen-light-primary-btn:hover:not(:disabled) {
+          background: #0F766E !important;
+        }
+        .molqen-light-subtle-btn:hover {
+          background: #F8FAFC !important;
+          border-color: #CBD5E1 !important;
         }
       `}</style>
     </div>
@@ -1285,78 +1400,93 @@ export default function StudentOnboardingModal({
 }
 
 const cardStyle = {
-  background: 'rgba(15, 23, 42, 0.72)',
-  border: '1px solid rgba(148, 163, 184, 0.2)',
-  borderRadius: '18px',
-  padding: '22px 24px',
-  boxShadow: '0 12px 30px -10px rgba(0, 0, 0, 0.4)'
+  background: '#FFFFFF',
+  border: '1px solid rgba(226, 232, 240, 0.85)',
+  borderRadius: '16px',
+  padding: '28px 32px',
+  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04)'
 };
 
 const sectionHeaderStyle = {
   display: 'flex',
   alignItems: 'flex-start',
   gap: '12px',
-  paddingBottom: '14px',
-  marginBottom: '18px',
-  borderBottom: '1px solid rgba(148, 163, 184, 0.15)'
+  paddingBottom: '16px',
+  marginBottom: '20px',
+  borderBottom: '1px solid #F1F5F9'
 };
 
 const sectionBadgeStyle = {
-  fontSize: '10px',
-  fontWeight: '800',
-  letterSpacing: '0.06em',
-  padding: '4px 9px',
-  borderRadius: '6px',
-  background: 'rgba(52, 211, 153, 0.14)',
-  color: '#34d399',
-  border: '1px solid rgba(52, 211, 153, 0.3)',
+  fontSize: '11px',
+  fontWeight: '600',
+  padding: '3px 10px',
+  borderRadius: '20px',
+  background: '#F0FDFA',
+  color: '#0F766E',
+  border: '1px solid rgba(153, 246, 228, 0.75)',
   whiteSpace: 'nowrap',
   marginTop: '2px'
 };
 
 const sectionTitleStyle = {
   margin: 0,
-  fontSize: '15px',
-  fontWeight: '800',
-  color: '#f8fafc'
+  fontSize: '16px',
+  fontWeight: '600',
+  color: '#0F172A',
+  letterSpacing: '-0.015em'
 };
 
 const sectionSubtitleStyle = {
   margin: '3px 0 0 0',
-  fontSize: '12px',
-  color: '#94a3b8'
+  fontSize: '13px',
+  color: '#64748B',
+  lineHeight: '1.45'
 };
 
 const gridTwoCol = {
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
-  gap: '14px'
+  gap: '20px'
 };
 
 const labelStyle = {
   display: 'block',
-  fontSize: '11.5px',
-  fontWeight: '700',
-  color: '#cbd5e1',
+  fontSize: '12px',
+  fontWeight: '500',
+  color: '#334155',
   marginBottom: '6px'
 };
 
 const inputStyle = {
   width: '100%',
-  padding: '10px 12px',
-  borderRadius: '10px',
-  border: '1px solid rgba(148, 163, 184, 0.26)',
-  background: 'rgba(15, 23, 42, 0.78)',
-  color: '#f8fafc',
-  fontSize: '13px',
+  height: '44px',
+  padding: '0 14px',
+  borderRadius: '12px',
+  border: '1px solid #E2E8F0',
+  background: 'rgba(248, 250, 252, 0.7)',
+  color: '#0F172A',
+  fontSize: '13.5px',
   outline: 'none',
   boxSizing: 'border-box',
-  transition: 'border-color 0.2s, box-shadow 0.2s'
+  colorScheme: 'light',
+  transition: 'all 0.15s ease'
 };
 
 const helperStyle = {
   display: 'block',
-  marginTop: '4px',
-  fontSize: '10.5px',
-  color: '#64748b'
+  marginTop: '5px',
+  fontSize: '11.5px',
+  color: '#64748B'
+};
+
+const secondaryHeaderBtnStyle = {
+  background: '#FFFFFF',
+  color: '#475569',
+  border: '1px solid #E2E8F0',
+  borderRadius: '12px',
+  padding: '8px 14px',
+  fontSize: '12px',
+  fontWeight: '500',
+  cursor: 'pointer',
+  transition: 'all 0.15s ease'
 };

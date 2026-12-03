@@ -1995,15 +1995,15 @@ export default function App() {
         </div>
       )}
 
-      {/* 5. RESEARCHER ID CARD & PROFILE DRAWER */}
+      {/* 5. RESEARCHER ID CARD & PROFILE MODAL (CLINICAL LIGHT MODE) */}
       {showProfileModal && (
         <div
           onClick={() => setShowProfileModal(false)}
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(15, 23, 42, 0.55)',
-            backdropFilter: 'blur(4px)',
+            background: 'rgba(15, 23, 42, 0.35)',
+            backdropFilter: 'blur(6px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -2014,55 +2014,57 @@ export default function App() {
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: '#ffffff',
-              borderRadius: '18px',
-              padding: '24px',
-              maxWidth: '520px',
+              background: '#FFFFFF',
+              borderRadius: '20px',
+              padding: '26px',
+              maxWidth: '540px',
               width: '100%',
               maxHeight: '90vh',
               overflowY: 'auto',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
+              border: '1px solid rgba(226, 232, 240, 0.9)',
+              boxShadow: '0 20px 40px -15px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.06)'
             }}
           >
-            {/* Digital Researcher ID Card Banner */}
+            {/* Clinical Light Researcher ID Card Header */}
             <div
               style={{
-                background: 'linear-gradient(135deg, #091e1b 0%, #0f3b33 60%, #065f46 100%)',
-                borderRadius: '14px',
-                padding: '18px 20px',
-                color: '#ffffff',
+                background: 'linear-gradient(135deg, #F0FDFA 0%, #FFFFFF 55%, #EFF6FF 100%)',
+                borderRadius: '16px',
+                padding: '20px',
+                color: '#0F172A',
                 marginBottom: '18px',
                 position: 'relative',
-                border: '1px solid rgba(52, 211, 153, 0.35)'
+                border: '1px solid rgba(204, 251, 241, 0.95)',
+                boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                   <div
                     style={{
-                      width: '48px',
-                      height: '48px',
-                      borderRadius: '12px',
-                      background: 'rgba(16, 185, 129, 0.24)',
-                      border: '1.5px solid #34d399',
+                      width: '50px',
+                      height: '50px',
+                      borderRadius: '14px',
+                      background: '#0D9488',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       fontSize: '18px',
-                      fontWeight: '800',
-                      color: '#ecfdf5'
+                      fontWeight: '700',
+                      color: '#FFFFFF',
+                      boxShadow: '0 4px 10px rgba(13, 148, 136, 0.22)'
                     }}
                   >
                     {userInitials}
                   </div>
                   <div>
-                    <div style={{ fontSize: '10px', letterSpacing: '0.08em', color: '#6ee7b7', fontWeight: '800', textTransform: 'uppercase' }}>
+                    <div style={{ fontSize: '10px', letterSpacing: '0.07em', color: '#0F766E', fontWeight: '700', textTransform: 'uppercase' }}>
                       MOLQEN RESEARCHER ID CARD
                     </div>
-                    <h3 style={{ margin: '2px 0 0 0', fontSize: '17px', fontWeight: '800', color: '#ffffff' }}>
+                    <h3 style={{ margin: '2px 0 0 0', fontSize: '18px', fontWeight: '600', color: '#0F172A', letterSpacing: '-0.02em' }}>
                       {userProfile?.fullLegalName || user.displayName || 'Authorized Investigator'}
                     </h3>
-                    <div style={{ fontSize: '11.5px', color: '#cbd5e1' }}>
+                    <div style={{ fontSize: '12.5px', color: '#64748B', marginTop: '2px' }}>
                       {userProfile?.degreeProgram || 'Research Scholar'}
                       {userProfile?.specialization ? ` • ${userProfile.specialization}` : ''}
                     </div>
@@ -2072,15 +2074,15 @@ export default function App() {
                   type="button"
                   onClick={() => setShowProfileModal(false)}
                   style={{
-                    background: 'rgba(255,255,255,0.12)',
-                    border: 'none',
-                    color: '#e2e8f0',
-                    borderRadius: '8px',
-                    width: '28px',
-                    height: '28px',
+                    background: '#FFFFFF',
+                    border: '1px solid #E2E8F0',
+                    color: '#64748B',
+                    borderRadius: '10px',
+                    width: '30px',
+                    height: '30px',
                     cursor: 'pointer',
                     fontSize: '13px',
-                    fontWeight: '700'
+                    fontWeight: '600'
                   }}
                   title="Close"
                 >
@@ -2088,85 +2090,85 @@ export default function App() {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
-                <span style={{ fontSize: '10px', fontWeight: '700', padding: '3px 8px', borderRadius: '20px', background: 'rgba(16, 185, 129, 0.22)', color: '#a7f3d0', border: '1px solid rgba(52, 211, 153, 0.4)' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '14px' }}>
+                <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: '#F0FDFA', color: '#0F766E', border: '1px solid rgba(153, 246, 228, 0.8)' }}>
                   {userProfile?.biosafetyLevel || 'BSL-1'} Clearance
                 </span>
-                <span style={{ fontSize: '10px', fontWeight: '700', padding: '3px 8px', borderRadius: '20px', background: 'rgba(255,255,255,0.12)', color: '#f8fafc' }}>
+                <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: '#F8FAFC', color: '#334155', border: '1px solid #E2E8F0' }}>
                   {isPI ? '🎓 Faculty / PI' : '🔬 Student / Researcher'}
                 </span>
-                <span style={{ fontSize: '10px', fontWeight: '700', padding: '3px 8px', borderRadius: '20px', background: userProfile?.hasNumericPin ? 'rgba(59, 130, 246, 0.25)' : 'rgba(245, 158, 11, 0.25)', color: '#ffffff' }}>
+                <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: userProfile?.hasNumericPin ? '#F0F9FF' : '#FFFBEB', color: userProfile?.hasNumericPin ? '#0369A1' : '#B45309', border: `1px solid ${userProfile?.hasNumericPin ? 'rgba(186, 230, 253, 0.9)' : '#FDE68A'}` }}>
                   {userProfile?.hasNumericPin ? '🔐 6-Digit Bench PIN Active' : '⚠️ PIN Pending'}
                 </span>
               </div>
             </div>
 
             {/* Detailed Academic & Lab Metadata */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px', background: '#F8FAFC', padding: '18px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '18px' }}>
               <div>
                 <span style={profileFieldLabel}>INSTITUTIONAL EMAIL</span>
-                <div style={{ fontSize: '12px', fontWeight: '600', color: '#334155', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                <div style={{ fontSize: '12px', fontWeight: '500', color: '#334155', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', wordBreak: 'break-all' }}>
                   {user.email}
                 </div>
               </div>
               <div>
                 <span style={profileFieldLabel}>UNIVERSITY / INSTITUTE</span>
-                <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#0f172a' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: '600', color: '#0F172A' }}>
                   {userProfile?.universityName || 'Not specified'}
                 </div>
               </div>
               <div>
                 <span style={profileFieldLabel}>DEPARTMENT & ENROLLMENT ID</span>
-                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '600' }}>
+                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
                   {userProfile?.department || '—'}{userProfile?.enrollmentId ? ` • ${userProfile.enrollmentId}` : ''}
                 </div>
               </div>
               <div>
                 <span style={profileFieldLabel}>SEMESTER / GRADUATION</span>
-                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '600' }}>
+                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
                   {userProfile?.semesterYear || '—'}{userProfile?.graduationYear ? ` (Class of ${userProfile.graduationYear})` : ''}
                 </div>
               </div>
               <div>
                 <span style={profileFieldLabel}>ACTIVE WORKSPACE / ASSIGNED LAB</span>
-                <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#059669' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: '600', color: '#0D9488' }}>
                   {currentLab?.name || userProfile?.assignedLabName || 'Academic Core'}
                 </div>
               </div>
               <div>
                 <span style={profileFieldLabel}>PI / SUPERVISOR</span>
-                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '600' }}>
+                <div style={{ fontSize: '12px', color: '#334155', fontWeight: '500' }}>
                   {userProfile?.supervisorName || 'Self-directed / PI'}
                 </div>
               </div>
               {userProfile?.orcidId && (
                 <div>
                   <span style={profileFieldLabel}>ORCID ID</span>
-                  <div style={{ fontSize: '12px', fontFamily: 'monospace', color: '#059669', fontWeight: '700' }}>
+                  <div style={{ fontSize: '12px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#0D9488', fontWeight: '600' }}>
                     {userProfile.orcidId}
                   </div>
                 </div>
               )}
               <div>
                 <span style={profileFieldLabel}>ACCOUNT UID</span>
-                <div style={{ fontSize: '10px', color: '#64748b', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <div style={{ fontSize: '10.5px', color: '#64748B', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {user.uid}
                 </div>
               </div>
             </div>
 
             {Array.isArray(userProfile?.researchKeywords) && userProfile.researchKeywords.length > 0 && (
-              <div style={{ marginBottom: '16px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              <div style={{ marginBottom: '18px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                 {userProfile.researchKeywords.map((kw) => (
                   <span
                     key={kw}
                     style={{
                       fontSize: '11px',
-                      fontWeight: '700',
-                      background: '#ecfdf5',
-                      color: '#065f46',
-                      border: '1px solid #a7f3d0',
-                      padding: '3px 9px',
+                      fontWeight: '600',
+                      background: '#F0FDFA',
+                      color: '#0F766E',
+                      border: '1px solid rgba(153, 246, 228, 0.85)',
+                      padding: '3px 10px',
                       borderRadius: '14px'
                     }}
                   >
@@ -2176,7 +2178,7 @@ export default function App() {
               </div>
             )}
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px', paddingTop: '14px', borderTop: '1px solid #F1F5F9' }}>
               <button
                 type="button"
                 onClick={() => {
@@ -2185,13 +2187,13 @@ export default function App() {
                 }}
                 className="tactile-action-btn"
                 style={{
-                  background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                  color: '#ffffff',
+                  background: '#0D9488',
+                  color: '#FFFFFF',
                   border: 'none',
-                  borderRadius: '8px',
-                  padding: '9px 14px',
+                  borderRadius: '10px',
+                  padding: '9px 16px',
                   fontSize: '12px',
-                  fontWeight: '700',
+                  fontWeight: '500',
                   cursor: 'pointer'
                 }}
               >
@@ -2208,9 +2210,9 @@ export default function App() {
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#2D6A4F',
-                    fontSize: '11px',
-                    fontWeight: '700',
+                    color: '#0F766E',
+                    fontSize: '11.5px',
+                    fontWeight: '600',
                     cursor: 'pointer',
                     textDecoration: 'underline',
                     padding: '4px'
@@ -2222,7 +2224,7 @@ export default function App() {
                   type="button"
                   onClick={handleSignOut}
                   className="tactile-action-btn"
-                  style={{ background: '#fff5f5', border: '1px solid #fecaca', color: '#dc2626', borderRadius: '8px', padding: '8px 12px', fontSize: '11px', fontWeight: '700', cursor: 'pointer' }}
+                  style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', color: '#475569', borderRadius: '10px', padding: '8px 12px', fontSize: '12px', fontWeight: '500', cursor: 'pointer' }}
                 >
                   Sign Out
                 </button>
@@ -2230,7 +2232,7 @@ export default function App() {
                   type="button"
                   onClick={() => setShowProfileModal(false)}
                   className="tactile-action-btn"
-                  style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '8px 14px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}
+                  style={{ background: '#F8FAFC', color: '#334155', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', fontSize: '12px', fontWeight: '500', cursor: 'pointer' }}
                 >
                   Close
                 </button>
