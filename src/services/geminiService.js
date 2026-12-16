@@ -266,6 +266,124 @@ function buildGeminiContents(prompt, history) {
   ];
 }
 
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'];
+
+function normalizeModelId(rawModel) {
+  const cleaned = String(rawModel || '').trim().replace(/^models\//i, '');
+  return /^gemini-[\w.-]+$/i.test(cleaned) ? cleaned : 'gemini-2.5-flash';
+}
+
+function buildModelCandidates(requestedModel) {
+  const primary = normalizeModelId(requestedModel);
+  const seen = new Set([primary]);
+  const list = [primary];
+  for (const candidate of FALLBACK_GEMINI_MODELS) {
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      list.push(candidate);
+    }
+  }
+  return list;
+}
+
+async function discoverFlashModel({ apiKey = '', bearerToken = '' }) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models${apiKey ? `?key=${encodeURIComponent(apiKey)}` : ''}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {})
+      },
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) return '';
+    const data = await res.json();
+    const capable = (Array.isArray(data?.models) ? data.models : []).filter(
+      (m) =>
+        typeof m?.name === 'string' &&
+        Array.isArray(m?.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+    );
+    const preferred =
+      capable.find((m) => /gemini.*flash/i.test(m.name)) ||
+      capable.find((m) => /gemini/i.test(m.name));
+    return preferred ? normalizeModelId(preferred.name) : '';
+  } catch {
+    clearTimeout(timeoutId);
+    return '';
+  }
+}
+
+async function callGeminiDirectWithFallback({
+  requestedModel,
+  payload,
+  apiKey = '',
+  bearerToken = ''
+}) {
+  const candidates = buildModelCandidates(requestedModel);
+  let lastStatus = 0;
+  let lastErrorMsg = '';
+  let lastModel = candidates[0];
+
+  const postCandidate = async (candidateModel) => {
+    const cleanModel = normalizeModelId(candidateModel);
+    lastModel = cleanModel;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 16000);
+    const querySuffix = apiKey ? `?key=${encodeURIComponent(apiKey)}` : '';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent${querySuffix}`;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {})
+        },
+        signal: controller.signal,
+        body: JSON.stringify(payload)
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json();
+        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (answerText) {
+          return { ok: true, answerText, modelUsed: cleanModel };
+        }
+      }
+      const errData = await res.json().catch(() => ({}));
+      lastStatus = res.status;
+      lastErrorMsg = errData?.error?.message || `HTTP_${res.status}`;
+      return { ok: false, status: res.status };
+    } catch (err) {
+      clearTimeout(timeoutId);
+      lastStatus = 0;
+      lastErrorMsg = err.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+      return { ok: false, status: 0, networkError: true };
+    }
+  };
+
+  for (const candidate of candidates) {
+    const attempt = await postCandidate(candidate);
+    if (attempt.ok) return attempt;
+    if (attempt.status !== 404) {
+      return { ok: false, status: lastStatus, errorMsg: lastErrorMsg, modelUsed: lastModel };
+    }
+  }
+
+  // All static fallback models returned 404 — discover live available flash model
+  const discovered = await discoverFlashModel({ apiKey, bearerToken });
+  if (discovered && !candidates.includes(discovered)) {
+    const attempt = await postCandidate(discovered);
+    if (attempt.ok) return attempt;
+  }
+
+  return { ok: false, status: lastStatus, errorMsg: lastErrorMsg, modelUsed: lastModel };
+}
+
 /**
  * Execute AI prompt across the 4-step Hybrid AI Routing Chain:
  * 1. User's Google OAuth Bearer Token (`molqen_google_ai_token`)
@@ -284,8 +402,18 @@ export async function executeAiQuery({
   telemetry = {}
 }) {
   const uid = user?.uid || auth?.currentUser?.uid || '';
-  const model = import.meta.env.VITE_GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = normalizeModelId(import.meta.env.VITE_GEMINI_MODEL || 'gemini-2.5-flash');
   const contents = buildGeminiContents(prompt, history);
+  const directPayload = {
+    ...(systemInstruction
+      ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
+      : {}),
+    contents,
+    generationConfig: {
+      temperature: 0.4,
+      maxOutputTokens: 2048
+    }
+  };
   const errors = [];
 
   // --------------------------------------------------------------------------
@@ -293,52 +421,23 @@ export async function executeAiQuery({
   // --------------------------------------------------------------------------
   const googleSession = getUserGoogleAiSession(uid);
   if (googleSession.connected && googleSession.accessToken) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 16000);
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${googleSession.accessToken}`
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          ...(systemInstruction
-            ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
-            : {}),
-          contents,
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 2048
-          }
-        })
-      });
-
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (answerText) {
-          return { answer: answerText, isLive: true, mode: 'google_oauth' };
-        }
-      }
-
-      if (res.status === 401 || res.status === 403) {
-        clearUserGoogleAiToken(uid);
-        errors.push(
-          res.status === 403
-            ? "Google OAuth token rejected (403)—your Google Workspace admin may restrict direct Gemini API access."
-            : 'Google OAuth session expired (401); cleared stored token.'
-        );
-      } else {
-        errors.push(`GOOGLE_OAUTH_HTTP_${res.status}`);
-      }
-    } catch (err) {
-      errors.push(err.name === 'AbortError' ? 'GOOGLE_OAUTH_TIMEOUT' : 'GOOGLE_OAUTH_NETWORK_ERROR');
+    const result = await callGeminiDirectWithFallback({
+      requestedModel: model,
+      payload: directPayload,
+      bearerToken: googleSession.accessToken
+    });
+    if (result.ok) {
+      return { answer: result.answerText, isLive: true, mode: 'google_oauth', model: result.modelUsed };
+    }
+    if (result.status === 401 || result.status === 403) {
+      clearUserGoogleAiToken(uid);
+      errors.push(
+        result.status === 403
+          ? "Google OAuth token rejected (403)—your Google Workspace admin may restrict direct Gemini API access."
+          : 'Google OAuth session expired (401); cleared stored token.'
+      );
+    } else {
+      errors.push(`GOOGLE_OAUTH_${result.errorMsg || result.status || 'ERROR'}`);
     }
   }
 
@@ -347,42 +446,15 @@ export async function executeAiQuery({
   // --------------------------------------------------------------------------
   const { apiKey: userApiKey, proxyUrl: userProxyUrl } = getUserAiSettings(uid);
   if (userApiKey) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 16000);
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(userApiKey)}`;
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          ...(systemInstruction
-            ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
-            : {}),
-          contents,
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 2048
-          }
-        })
-      });
-
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (answerText) {
-          return { answer: answerText, isLive: true, mode: 'custom_key' };
-        }
-      }
-
-      const errData = await res.json().catch(() => ({}));
-      errors.push(errData?.error?.message || `GEMINI_KEY_HTTP_${res.status}`);
-    } catch (err) {
-      errors.push(err.name === 'AbortError' ? 'GEMINI_KEY_TIMEOUT' : 'GEMINI_KEY_NETWORK_ERROR');
+    const result = await callGeminiDirectWithFallback({
+      requestedModel: model,
+      payload: directPayload,
+      apiKey: userApiKey
+    });
+    if (result.ok) {
+      return { answer: result.answerText, isLive: true, mode: 'custom_key', model: result.modelUsed };
     }
+    errors.push(result.errorMsg || `GEMINI_KEY_HTTP_${result.status}`);
   }
 
   // --------------------------------------------------------------------------

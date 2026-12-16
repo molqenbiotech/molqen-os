@@ -213,6 +213,94 @@ function buildGeminiRequestBody(body) {
   };
 }
 
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'];
+
+function normalizeModelId(rawModel) {
+  const cleaned = String(rawModel || '').trim().replace(/^models\//i, '');
+  return /^gemini-[\w.-]+$/i.test(cleaned) ? cleaned : 'gemini-2.5-flash';
+}
+
+function buildModelCandidates(requestedModel) {
+  const primary = normalizeModelId(requestedModel);
+  const seen = new Set([primary]);
+  const candidates = [primary];
+  for (const fallback of FALLBACK_GEMINI_MODELS) {
+    if (!seen.has(fallback)) {
+      seen.add(fallback);
+      candidates.push(fallback);
+    }
+  }
+  return candidates;
+}
+
+async function discoverAvailableFlashModel(apiKey) {
+  try {
+    const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(modelsUrl, { method: 'GET' });
+    if (!res.ok) return '';
+    const data = await res.json();
+    const capable = (Array.isArray(data?.models) ? data.models : []).filter(
+      (m) =>
+        typeof m?.name === 'string' &&
+        Array.isArray(m?.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+    );
+    const preferred =
+      capable.find((m) => /gemini.*flash/i.test(m.name)) ||
+      capable.find((m) => /gemini/i.test(m.name));
+    return preferred ? normalizeModelId(preferred.name) : '';
+  } catch {
+    return '';
+  }
+}
+
+async function callGeminiWithFallback(apiKey, requestedModel, geminiPayload) {
+  const candidates = buildModelCandidates(requestedModel);
+  let lastRes = null;
+  let lastDetails = '';
+  let lastModel = candidates[0];
+
+  const tryModel = async (candidateModel) => {
+    const cleanModel = normalizeModelId(candidateModel);
+    lastModel = cleanModel;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(geminiPayload)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return { ok: true, data, modelUsed: cleanModel };
+    }
+    lastRes = res;
+    lastDetails = await res.text().catch(() => '');
+    return { ok: false, status: res.status };
+  };
+
+  for (const candidate of candidates) {
+    const attempt = await tryModel(candidate);
+    if (attempt.ok) return attempt;
+    if (attempt.status !== 404) {
+      return { ok: false, status: lastRes?.status || 502, details: lastDetails, modelUsed: lastModel };
+    }
+  }
+
+  // Query live models list when all static candidates return HTTP 404
+  const discovered = await discoverAvailableFlashModel(apiKey);
+  if (discovered && !candidates.includes(discovered)) {
+    const attempt = await tryModel(discovered);
+    if (attempt.ok) return attempt;
+  }
+
+  return {
+    ok: false,
+    status: lastRes?.status || 404,
+    details: lastDetails,
+    modelUsed: lastModel
+  };
+}
+
 export default {
   async fetch(request, env) {
     const requestOrigin = request.headers.get('Origin') || '';
@@ -293,35 +381,25 @@ export default {
         );
       }
 
-      // Allowlist Gemini model selection, defaulting cleanly to gemini-2.5-flash
-      const requestedModel = typeof body?.model === 'string' ? body.model.trim() : '';
-      const safeModel = /^gemini-[\w.-]+$/i.test(requestedModel) ? requestedModel : 'gemini-2.5-flash';
-
-      // 5. Forward to Google Gemini REST API
-      const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      // 5. Forward to Google Gemini REST API with model normalization & 404 fallback chain
+      const requestedModel = typeof body?.model === 'string' ? body.model : '';
       const geminiPayload = buildGeminiRequestBody(body);
+      const geminiResult = await callGeminiWithFallback(apiKey, requestedModel, geminiPayload);
 
-      const geminiRes = await fetch(geminiEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(geminiPayload)
-      });
-
-      if (!geminiRes.ok) {
-        const errorDetails = await geminiRes.text().catch(() => '');
+      if (!geminiResult.ok) {
         // Return 502 if upstream Gemini returns 404 so callers distinguish model errors from worker route 404s
-        const mappedStatus = geminiRes.status === 404 ? 502 : geminiRes.status;
+        const mappedStatus = geminiResult.status === 404 ? 502 : geminiResult.status;
         return jsonResponse(
           {
-            error: `Gemini upstream error (HTTP ${geminiRes.status}) on model "${safeModel}"`,
-            details: errorDetails
+            error: `Gemini upstream error (HTTP ${geminiResult.status}) on model "${geminiResult.modelUsed}"`,
+            details: geminiResult.details
           },
           mappedStatus,
           corsHeaders
         );
       }
 
-      const geminiData = await geminiRes.json();
+      const geminiData = geminiResult.data;
       const answer = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
 
       return jsonResponse(
@@ -329,7 +407,7 @@ export default {
           answer,
           text: answer,
           candidates: geminiData?.candidates || [],
-          model: safeModel,
+          model: geminiResult.modelUsed,
           timestamp: new Date().toISOString()
         },
         200,
