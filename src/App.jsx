@@ -30,6 +30,7 @@ import LabAI from './components/LabAI';
 import GraphStudio from './components/GraphStudio';
 import KnowledgeBase from './components/KnowledgeBase';
 import Suppliers from './components/Suppliers';
+import VendorMailer from './components/VendorMailer';
 import Publications from './components/Publications';
 import TeamManager from './components/TeamManager';
 import LabMindChat from './components/LabMindChat';
@@ -78,6 +79,7 @@ const NAV_CATEGORIES = [
       { id: 'team', label: 'Personnel & Permissions', icon: '👥' },
       { id: 'knowledge', label: 'Standard Operating Procedures', icon: '📋' },
       { id: 'suppliers', label: 'Procurement & Vendors', icon: '📦' },
+      { id: 'mailer', label: 'Vendor Mailing Hub', icon: '✉️' },
       { id: 'publications', label: 'Manuscripts & DOIs', icon: '📄' },
       { id: 'grants', label: 'Grant Ledger & Burn-Rate', icon: '💳' },
       { id: 'whatsapp', label: 'Automated Dispatch Log', icon: '💬' },
@@ -93,6 +95,7 @@ export default function App() {
   const [currentLab, setCurrentLab] = useState(null);
   const [availableLabs, setAvailableLabs] = useState([]);
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [mailerPrefill, setMailerPrefill] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [workspaceMode, setWorkspaceMode] = useState('lab'); // 'lab' | 'sandbox'
   const isPrivateSandbox = workspaceMode === 'sandbox';
@@ -793,7 +796,7 @@ export default function App() {
               { type: 'success', icon: '🔑' }
             );
           } else {
-            showToast('Researcher profile & 6-digit login PIN activated!', { type: 'success', icon: '🧬' });
+            showToast('Researcher profile activated!', { type: 'success', icon: '🧬' });
           }
         }}
         onSignOut={handleSignOut}
@@ -1900,7 +1903,26 @@ export default function App() {
                 isPrivateSandbox={isPrivateSandbox} 
               />
             )}
-            {activeTab === 'suppliers' && <Suppliers currentOrg={currentLab} />}
+            {activeTab === 'suppliers' && (
+              <Suppliers
+                currentOrg={currentLab}
+                onOpenMailer={(payload) => {
+                  setMailerPrefill(payload);
+                  setActiveTab('mailer');
+                }}
+              />
+            )}
+            {activeTab === 'mailer' && (
+              <VendorMailer
+                currentLab={currentLab}
+                user={user}
+                userProfile={userProfile}
+                role={role}
+                prefillVendor={mailerPrefill?.vendor || null}
+                prefillItem={mailerPrefill?.item || ''}
+                prefillQty={mailerPrefill?.qty || ''}
+              />
+            )}
             {activeTab === 'publications' && <Publications currentOrg={currentLab} user={user} />}
             {activeTab === 'team' && <TeamManager currentLab={currentLab} user={user} />}
             {activeTab === 'sterile' && (<SterileMode currentLab={currentLab} onExit={() => setActiveTab('dashboard')} />)}

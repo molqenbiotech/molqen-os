@@ -339,9 +339,9 @@ export default function StudentOnboardingModal({
   const [orcidId, setOrcidId] = useState(existingProfile?.orcidId || '');
   const [profileUrl, setProfileUrl] = useState(existingProfile?.profileUrl || '');
 
-  // Mandatory 6-Digit Numeric Password (PIN)
+  // Optional 6-Digit Numeric Password (PIN) — keeps Google / Email passwords untouched unless explicitly enabled
   const hasExistingPin = Boolean(existingProfile?.hasNumericPin);
-  const [shouldUpdatePin, setShouldUpdatePin] = useState(!isEditMode || !hasExistingPin);
+  const [shouldUpdatePin, setShouldUpdatePin] = useState(false);
   const [pinValue, setPinValue] = useState('');
   const [confirmPinValue, setConfirmPinValue] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -725,7 +725,17 @@ export default function StudentOnboardingModal({
       }
     } catch (err) {
       console.error('Onboarding save error:', err);
-      setErrorMsg(err?.message || 'Unable to save researcher profile. Please try again.');
+      const isPermErr =
+        err?.code === 'permission-denied' ||
+        /missing or insufficient permissions/i.test(err?.message || '');
+      if (isPermErr) {
+        const activeProject = db?.app?.options?.projectId || 'molqen-33dc9';
+        setErrorMsg(
+          `Missing or insufficient Firestore permissions on project "${activeProject}". Open Firebase Console → Firestore Database → Rules and publish firestore.rules so signed-in users can write their profile (users/{uid}) and lab workspaces.`
+        );
+      } else {
+        setErrorMsg(err?.message || 'Unable to save researcher profile. Please try again.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -736,12 +746,11 @@ export default function StudentOnboardingModal({
     await executeSave();
   };
 
-  const requiredTotal = selectedRole === 'pi' ? 4 : 3;
+  const requiredTotal = selectedRole === 'pi' ? 3 : 2;
   const completedRequiredCount =
     (fullLegalName.trim() ? 1 : 0) +
     (universityName.trim() ? 1 : 0) +
-    (selectedRole === 'pi' ? (department.trim() && officialLabName.trim() ? 1 : 0) : 0) +
-    (!shouldUpdatePin || (pinValidation.valid && pinsMatch) ? 1 : 0);
+    (selectedRole === 'pi' ? (department.trim() && officialLabName.trim() ? 1 : 0) : 0);
 
   return (
     <div
@@ -1780,35 +1789,37 @@ export default function StudentOnboardingModal({
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
                 <span style={sectionBadgeStyle}>Security PIN</span>
                 <div>
-                  <h2 style={sectionTitleStyle}>6-Digit Numeric Bench Password (PIN)</h2>
+                  <h2 style={sectionTitleStyle}>6-Digit Numeric Bench Password (Optional)</h2>
                   <p style={sectionSubtitleStyle}>
-                    Set a numbers-only 6-digit login PIN for fast {selectedRole === 'pi' ? 'faculty/office' : 'bench'} sign-ins via Firebase Auth.
+                    Optionally link a numbers-only 6-digit login PIN for fast {selectedRole === 'pi' ? 'faculty/office' : 'bench'} sign-ins, or keep using Google / Email & Password.
                   </p>
                 </div>
               </div>
 
-              {isEditMode && hasExistingPin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShouldUpdatePin((prev) => !prev);
-                    setPinValue('');
-                    setConfirmPinValue('');
-                  }}
-                  style={{
-                    background: shouldUpdatePin ? '#FFF1F2' : '#F0FDFA',
-                    border: `1px solid ${shouldUpdatePin ? '#FECDD3' : 'rgba(153, 246, 228, 0.9)'}`,
-                    color: shouldUpdatePin ? '#BE123C' : '#0F766E',
-                    borderRadius: '10px',
-                    padding: '7px 12px',
-                    fontSize: '12px',
-                    fontWeight: '600',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {shouldUpdatePin ? 'Keep Existing PIN' : '🔐 Reset 6-Digit PIN'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShouldUpdatePin((prev) => !prev);
+                  setPinValue('');
+                  setConfirmPinValue('');
+                }}
+                style={{
+                  background: shouldUpdatePin ? '#FFF1F2' : '#F0FDFA',
+                  border: `1px solid ${shouldUpdatePin ? '#FECDD3' : 'rgba(153, 246, 228, 0.9)'}`,
+                  color: shouldUpdatePin ? '#BE123C' : '#0F766E',
+                  borderRadius: '10px',
+                  padding: '7px 12px',
+                  fontSize: '12px',
+                  fontWeight: '600',
+                  cursor: 'pointer'
+                }}
+              >
+                {shouldUpdatePin
+                  ? 'Cancel PIN Setup'
+                  : hasExistingPin
+                    ? '🔐 Reset 6-Digit PIN'
+                    : '🔐 Set Optional 6-Digit PIN'}
+              </button>
             </div>
 
             {shouldUpdatePin ? (
@@ -1889,7 +1900,15 @@ export default function StudentOnboardingModal({
               >
                 <span>✓</span>
                 <span>
-                  Your 6-digit numeric login PIN is active on Firebase Auth. Click <strong>Reset 6-Digit PIN</strong> above if you wish to change it.
+                  {hasExistingPin ? (
+                    <>
+                      Your 6-digit numeric login PIN is active on Firebase Auth. Click <strong>Reset 6-Digit PIN</strong> above if you wish to change it.
+                    </>
+                  ) : (
+                    <>
+                      Your Google or Email & Password login stays active. You can click <strong>Set Optional 6-Digit PIN</strong> above anytime if you also want quick numeric PIN sign-in.
+                    </>
+                  )}
                 </span>
               </div>
             )}

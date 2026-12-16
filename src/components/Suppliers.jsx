@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { collection, addDoc, onSnapshot, query, where, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 
-export default function Suppliers({ currentOrg }) {
+export default function Suppliers({ currentOrg, onOpenMailer }) {
   const [vendors, setVendors] = useState([]);
   const [lowStockItems, setLowStockItems] = useState([]);
   const [selectedReagentForPO, setSelectedReagentForPO] = useState('');
@@ -77,13 +77,33 @@ export default function Suppliers({ currentOrg }) {
   return (
     <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '0 24px' }}>
       
-      <div style={{ marginBottom: '20px' }}>
-        <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#1b4332', margin: 0 }}>
-          Vendor CRM & Automated Low-Stock Reordering
-        </h2>
-        <p style={{ fontSize: '13px', color: '#6c757d', margin: '4px 0 0 0' }}>
-          Manage approved chemical distributors, GSTIN compliance, and 1-click WhatsApp / Email purchase orders
-        </p>
+      <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div>
+          <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#1b4332', margin: 0 }}>
+            Vendor CRM & Automated Low-Stock Reordering
+          </h2>
+          <p style={{ fontSize: '13px', color: '#6c757d', margin: '4px 0 0 0' }}>
+            Manage approved chemical distributors, GSTIN compliance, and 1-click WhatsApp / Email purchase orders
+          </p>
+        </div>
+        {onOpenMailer && (
+          <button
+            type="button"
+            onClick={() => onOpenMailer({ vendor: null, item: selectedReagentForPO, qty: orderQty })}
+            style={{
+              background: '#0F172A',
+              color: '#FFFFFF',
+              border: 'none',
+              borderRadius: '8px',
+              padding: '9px 15px',
+              fontSize: '12px',
+              fontWeight: '700',
+              cursor: 'pointer'
+            }}
+          >
+            ✉️ Open Vendor Mailing Hub (Gmail / Outlook + CC)
+          </button>
+        )}
       </div>
 
       {/* Quick Reorder Item Selector Bar */}
@@ -221,10 +241,14 @@ export default function Suppliers({ currentOrg }) {
                     {v.email && (
                       <button
                         type="button"
-                        onClick={() => sendEmailPO(v)}
+                        onClick={() =>
+                          onOpenMailer
+                            ? onOpenMailer({ vendor: v, item: selectedReagentForPO, qty: orderQty })
+                            : sendEmailPO(v)
+                        }
                         style={{ background: '#e7f5ff', color: '#1864ab', border: '1px solid #d0ebff', borderRadius: '6px', padding: '5px 10px', fontSize: '11px', fontWeight: '700', cursor: 'pointer', marginRight: '6px' }}
                       >
-                        ✉️ Email Quote
+                        {onOpenMailer ? '✉️ Rewrite & Mail' : '✉️ Email Quote'}
                       </button>
                     )}
                     <button

@@ -1,31 +1,23 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { auth, googleProvider, db } from '../firebase';
-import { 
-  signInWithPopup, 
-  signInWithEmailAndPassword, 
+import {
+  signInWithPopup,
+  signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
-  sendPasswordResetEmail,
-  signOut 
+  sendPasswordResetEmail
 } from 'firebase/auth';
-import { 
-  doc, 
-  getDoc, 
-  setDoc, 
-  collection, 
-  query, 
-  where, 
-  onSnapshot 
-} from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { logTermsAcceptance } from '../utils/termsLog';
 import LegalModal from './LegalModal';
 
-export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
-  // Auth Form State
+export default function AuthAndWorkspace({ onAuthSuccess }) {
+  // Auth Form State (Google Sign-In + Email & Password / Account Creator)
   const [isSignUp, setIsSignUp] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authInfo, setAuthInfo] = useState('');
@@ -33,45 +25,6 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [marketingAccepted, setMarketingAccepted] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState(null);
-
-  // Profile State
-  const [profile, setProfile] = useState(null);
-  const [profileLoading, setProfileLoading] = useState(() => Boolean(user));
-  const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState('Research Scholar');
-  const [institution, setInstitution] = useState('');
-  const [researchField, setResearchField] = useState('');
-
-  // Labs State
-  const [userLabs, setUserLabs] = useState([]);
-  const [newLabName, setNewLabName] = useState('');
-  const [newLabDept, setNewLabDept] = useState('');
-
-  useEffect(() => {
-    if (!user) return;
-
-    const userRef = doc(db, 'users', user.uid);
-    getDoc(userRef).then((snap) => {
-      if (snap.exists()) {
-        setProfile(snap.data());
-      } else {
-        setDisplayName(user.displayName || '');
-      }
-      setProfileLoading(false);
-    }).catch((err) => {
-      console.error(err);
-      setProfileLoading(false);
-    });
-
-    const labsRef = collection(db, 'organizations');
-    const q = query(labsRef, where('members', 'array-contains', user.email));
-    const unsubLabs = onSnapshot(q, (snapshot) => {
-      const labs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setUserLabs(labs);
-    });
-
-    return () => unsubLabs();
-  }, [user]);
 
   const ensureUserProfileDoc = async (authUser, explicitName = '') => {
     if (!authUser?.uid) return;
@@ -127,8 +80,17 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     e.preventDefault();
     setAuthError('');
     setAuthInfo('');
-    if (!/^\d{6}$/.test(password)) {
-      setAuthError('Please enter a valid 6-digit numeric PIN (digits 0–9 only).');
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setAuthError('Please enter your institutional or personal email address.');
+      return;
+    }
+    if (!password || password.length < 6) {
+      setAuthError('Password must be at least 6 characters.');
+      return;
+    }
+    if (isSignUp && password !== confirmPassword) {
+      setAuthError('Password and Confirm Password do not match.');
       return;
     }
     if (isSignUp && !termsAccepted) {
@@ -138,9 +100,9 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     try {
       setIsSubmitting(true);
       if (isSignUp) {
-        const res = await createUserWithEmailAndPassword(auth, email, password);
+        const res = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (res?.user) {
-          const cleanName = fullName.trim() || (email ? email.split('@')[0] : 'Researcher');
+          const cleanName = fullName.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'Researcher');
           try {
             await updateProfile(res.user, { displayName: cleanName });
           } catch (profileErr) {
@@ -156,7 +118,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
           if (onAuthSuccess) onAuthSuccess(res.user);
         }
       } else {
-        const res = await signInWithEmailAndPassword(auth, email, password);
+        const res = await signInWithEmailAndPassword(auth, cleanEmail, password);
         if (res?.user) {
           await ensureUserProfileDoc(res.user);
           if (onAuthSuccess) onAuthSuccess(res.user);
@@ -174,7 +136,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     setAuthInfo('');
     const targetEmail = email.trim();
     if (!targetEmail) {
-      setAuthError('Enter your email address above first, then click "Forgot?" to receive a password reset link.');
+      setAuthError('Enter your email address above first, then click "Forgot password?" to receive a reset link.');
       return;
     }
     try {
@@ -188,54 +150,11 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
     }
   };
 
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
-    if (!displayName.trim()) return;
-
-    const profileData = {
-      uid: user.uid,
-      email: user.email,
-      displayName: displayName.trim(),
-      role,
-      institution: institution.trim(),
-      researchField: researchField.trim(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    await setDoc(doc(db, 'users', user.uid), profileData);
-    setProfile(profileData);
-  };
-
-  const handleCreateLab = async (e) => {
-    e.preventDefault();
-    if (!newLabName.trim()) return;
-
-    const inviteCode = 'LAB-' + Math.random().toString(36).substring(2, 7).toUpperCase();
-    const labId = newLabName.toLowerCase().replace(/[^a-z0-9]/g, '-') + '-' + Date.now().toString().slice(-4);
-
-    const newLab = {
-      id: labId,
-      name: newLabName.trim(),
-      department: newLabDept.trim() || 'Biotechnology & Life Sciences',
-      inviteCode,
-      creatorEmail: user.email,
-      creatorName: profile?.displayName || user.displayName || user.email,
-      members: [user.email],
-      createdAt: new Date().toISOString(),
-    };
-
-    await setDoc(doc(db, 'organizations', labId), newLab);
-    setNewLabName('');
-    setNewLabDept('');
-    if (onEnterLab) onEnterLab(newLab);
-  };
-
   // ============================================================================
-  // 1. DUAL-CANVAS MODERN LOGIN / SIGN UP EXPERIENCE WITH INFRASTRUCTURE MARQUEE
+  // DUAL-CANVAS LOGIN / EMAIL ACCOUNT CREATOR (GOOGLE + EMAIL & PASSWORD)
   // ============================================================================
-  if (!user) {
-    return (
-      <div className="auth-root-wrapper" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#091e1b', fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif' }}>
+  return (
+    <div className="auth-root-wrapper" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#091e1b', fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif' }}>
         
         {/* Main Dual-Canvas Section */}
         <div style={splitAuthContainer} className="split-auth-grid">
@@ -393,7 +312,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
               }}>
                 <button
                   type="button"
-                  onClick={() => { setIsSignUp(false); setAuthError(''); }}
+                  onClick={() => { setIsSignUp(false); setAuthError(''); setAuthInfo(''); }}
                   className="auth-tab-btn"
                   style={{
                     flex: 1,
@@ -413,7 +332,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setIsSignUp(true); setAuthError(''); }}
+                  onClick={() => { setIsSignUp(true); setAuthError(''); setAuthInfo(''); }}
                   className="auth-tab-btn"
                   style={{
                     flex: 1,
@@ -543,7 +462,7 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
                     <label style={{ ...modernLabelStyle, marginBottom: 0 }}>
-                      {isSignUp ? '6-Digit Numeric Bench PIN' : '6-Digit Numeric Password (PIN)'}
+                      {isSignUp ? 'Create Account Password' : 'Password'}
                     </label>
                     {!isSignUp && (
                       <button
@@ -551,41 +470,57 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
                         onClick={handleForgotPassword}
                         style={{ background: 'transparent', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: '600', cursor: 'pointer', padding: 0 }}
                       >
-                        Forgot PIN?
+                        Forgot password?
                       </button>
                     )}
                   </div>
                   <div style={{ position: 'relative' }}>
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      inputMode="numeric"
-                      pattern="\d{6}"
-                      maxLength={6}
-                      placeholder="•••••• (6 numeric digits)"
+                      minLength={6}
+                      autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                      placeholder={isSignUp ? 'Minimum 6 characters' : 'Enter your password'}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(e) => setPassword(e.target.value)}
                       required
                       className="auth-input-field"
                       style={{
                         ...modernInputStyle,
-                        letterSpacing: showPassword ? '0.28em' : '0.35em',
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                        fontWeight: '700'
+                        paddingRight: '40px'
                       }}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       style={{ position: 'absolute', right: '10px', top: '10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '13px', color: '#64748b' }}
-                      title={showPassword ? 'Hide PIN' : 'Show PIN'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
                     >
                       {showPassword ? '👁️' : '🔒'}
                     </button>
                   </div>
                   <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
-                    Numbers only (0–9). {isSignUp ? 'You can customize or link it after onboarding.' : 'Fast 6-digit numeric login or use Google Sign-In above.'}
+                    {isSignUp
+                      ? 'Use at least 6 characters with letters, numbers, or symbols.'
+                      : 'Sign in with your email password or use Google Sign-In above.'}
                   </div>
                 </div>
+
+                {isSignUp && (
+                  <div>
+                    <label style={modernLabelStyle}>Confirm Password</label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      minLength={6}
+                      autoComplete="new-password"
+                      placeholder="Re-enter your password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      required
+                      className="auth-input-field"
+                      style={modernInputStyle}
+                    />
+                  </div>
+                )}
 
                 {/* Unbundled Terms & Privacy Acceptance Controls for Sign Up */}
                 {isSignUp && (
@@ -760,169 +695,6 @@ export default function AuthAndWorkspace({ user, onEnterLab, onAuthSuccess }) {
         `}</style>
       </div>
     );
-  }
-
-  // ============================================================================
-  // 2. SCIENTIST PROFILE ONBOARDING SCREEN
-  // ============================================================================
-  if (!profile && !profileLoading) {
-    return (
-      <div style={cleanCenteredContainer}>
-        <div style={{ ...cleanCardStyle, maxWidth: '480px' }}>
-          <div style={iconBadgeModernStyle}>👤</div>
-          <h2 style={{ margin: '0 0 6px 0', color: '#0f172a', fontSize: '22px', fontWeight: '800' }}>Scientist Profile Setup</h2>
-          <p style={{ fontSize: '13px', color: '#64748b', marginBottom: '24px', lineHeight: '1.5' }}>
-            Complete your scholar card to record actions on reagents, logs, and protocol sign-outs.
-          </p>
-
-          <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: '14px', textAlign: 'left' }}>
-            <div>
-              <label style={modernLabelStyle}>Full Name / Scholar Title</label>
-              <input
-                placeholder="Dr. / Scholar Name"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                required
-                style={modernInputStyle}
-              />
-            </div>
-
-            <div>
-              <label style={modernLabelStyle}>Designation / Laboratory Role</label>
-              <select value={role} onChange={(e) => setRole(e.target.value)} style={modernInputStyle}>
-                <option value="Principal Investigator (PI)">Principal Investigator (PI)</option>
-                <option value="Postdoctoral Fellow">Postdoctoral Fellow</option>
-                <option value="Research Scholar / PhD Candidate">Research Scholar / PhD Candidate</option>
-                <option value="Lab Operations Manager">Lab Operations Manager</option>
-                <option value="Graduate Trainee / Intern">Graduate Trainee / Intern</option>
-              </select>
-            </div>
-
-            <div>
-              <label style={modernLabelStyle}>Institute / University / Facility</label>
-              <input
-                placeholder="e.g. Stanford University / Amity Institute of Biotechnology"
-                value={institution}
-                onChange={(e) => setInstitution(e.target.value)}
-                required
-                style={modernInputStyle}
-              />
-            </div>
-
-            <div>
-              <label style={modernLabelStyle}>Primary Focus / Research Domain</label>
-              <input
-                placeholder="e.g. Microbial Bioprocess, Structural Biology, Biologics"
-                value={researchField}
-                onChange={(e) => setResearchField(e.target.value)}
-                style={modernInputStyle}
-              />
-            </div>
-
-            <button type="submit" style={{ ...modernPrimaryBtnStyle, marginTop: '8px' }}>
-              Save Profile & Enter Laboratory →
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  // ============================================================================
-  // 3. LAB MEMORY DASHBOARD & GROUP CREATOR
-  // ============================================================================
-  return (
-    <div style={cleanCenteredContainer}>
-      <div style={{ ...cleanCardStyle, maxWidth: '860px', textAlign: 'left' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '18px', marginBottom: '24px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h2 style={{ margin: 0, color: '#0f172a', fontSize: '22px', fontWeight: '800' }}>
-                Welcome back, {profile?.displayName || user.displayName || 'Researcher'}
-              </h2>
-              <span style={{ fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '6px', background: '#ecfdf5', color: '#059669', border: '1px solid #a7f3d0' }}>
-                GLP Active
-              </span>
-            </div>
-            <div style={{ fontSize: '13px', color: '#64748b', marginTop: '4px' }}>
-              {profile?.role} • {profile?.institution}
-            </div>
-          </div>
-          <button 
-            onClick={() => signOut(auth)} 
-            style={{ padding: '7px 14px', background: '#ffffff', color: '#64748b', border: '1px solid #cbd5e1', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600' }}
-          >
-            Sign Out
-          </button>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '24px' }}>
-          <div>
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#059669', textTransform: 'uppercase', letterSpacing: '0.6px', fontWeight: '700' }}>
-              Active Research Laboratories ({userLabs.length})
-            </h3>
-
-            {userLabs.length === 0 ? (
-              <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: '10px', padding: '28px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
-                <div style={{ fontSize: '28px', marginBottom: '8px' }}>🧪</div>
-                You haven't joined any research laboratories yet. Create your first lab on the right to start designing constructs!
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {userLabs.map((lab) => (
-                  <div
-                    key={lab.id}
-                    onClick={() => onEnterLab && onEnterLab(lab)}
-                    style={labItemModernStyle}
-                  >
-                    <div>
-                      <div style={{ fontWeight: '700', color: '#0f172a', fontSize: '14px' }}>{lab.name}</div>
-                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-                        Dept: {lab.department} • Code: <strong style={{ color: '#059669' }}>{lab.inviteCode}</strong>
-                      </div>
-                    </div>
-                    <button style={enterBtnModernStyle}>Enter Lab →</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '20px' }}>
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '14px', color: '#0f172a', fontWeight: '700' }}>
-              + Establish New Research Lab
-            </h3>
-            <form onSubmit={handleCreateLab} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label style={modernLabelStyle}>Lab / Group Name</label>
-                <input
-                  placeholder="e.g. Molecular Biotechnology Core"
-                  value={newLabName}
-                  onChange={(e) => setNewLabName(e.target.value)}
-                  required
-                  style={modernInputStyle}
-                />
-              </div>
-
-              <div>
-                <label style={modernLabelStyle}>Department / Research Unit</label>
-                <input
-                  placeholder="e.g. Dept of Biotechnology & Life Sciences"
-                  value={newLabDept}
-                  onChange={(e) => setNewLabDept(e.target.value)}
-                  style={modernInputStyle}
-                />
-              </div>
-
-              <button type="submit" style={{ ...modernPrimaryBtnStyle, marginTop: '4px' }}>
-                Create Lab & Launch
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 // ==============================================================================
@@ -1074,62 +846,4 @@ const legalLinkBtnStyle = {
   cursor: 'pointer',
   fontSize: '11px',
   padding: 0
-};
-
-const cleanCenteredContainer = {
-  minHeight: '100vh',
-  width: '100%',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  backgroundColor: '#f8fafc',
-  padding: '24px',
-  boxSizing: 'border-box',
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif'
-};
-
-const cleanCardStyle = {
-  background: '#ffffff',
-  border: '1px solid #e2e8f0',
-  padding: '36px',
-  borderRadius: '20px',
-  width: '100%',
-  textAlign: 'center',
-  boxShadow: '0 20px 40px -15px rgba(15, 23, 42, 0.08)'
-};
-
-const iconBadgeModernStyle = {
-  width: '56px',
-  height: '56px',
-  borderRadius: '16px',
-  background: '#ecfdf5',
-  border: '1px solid #a7f3d0',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  fontSize: '28px',
-  margin: '0 auto 16px auto'
-};
-
-const labItemModernStyle = {
-  background: '#ffffff',
-  border: '1px solid #e2e8f0',
-  borderRadius: '10px',
-  padding: '14px 16px',
-  display: 'flex',
-  justifyContent: 'space-between',
-  alignItems: 'center',
-  cursor: 'pointer',
-  transition: 'all 0.15s ease'
-};
-
-const enterBtnModernStyle = {
-  background: '#ecfdf5',
-  color: '#059669',
-  border: '1px solid #a7f3d0',
-  padding: '6px 14px',
-  borderRadius: '8px',
-  fontSize: '12px',
-  fontWeight: '700',
-  cursor: 'pointer'
 };
