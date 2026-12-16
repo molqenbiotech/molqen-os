@@ -1,13 +1,6 @@
 import { useState, useRef } from 'react';
-import { db, googleProvider } from '../firebase';
-import {
-  EmailAuthProvider,
-  linkWithCredential,
-  updatePassword,
-  updateProfile,
-  reauthenticateWithPopup,
-  reauthenticateWithCredential
-} from 'firebase/auth';
+import { db } from '../firebase';
+import { updateProfile } from 'firebase/auth';
 import {
   doc,
   setDoc,
@@ -20,6 +13,12 @@ import {
   arrayUnion,
   serverTimestamp
 } from 'firebase/firestore';
+import {
+  BENCH_LOCK_TIMEOUT_MINUTES,
+  validateBenchPin,
+  hashBenchPin,
+  saveLocalBenchPinHash
+} from '../utils/benchLock';
 
 const STUDENT_DEGREE_OPTIONS = [
   'B.Tech Biotechnology',
@@ -64,29 +63,6 @@ const SUGGESTED_KEYWORDS = [
   'NGS / RNA-Seq'
 ];
 
-const WEAK_PINS = new Set([
-  '000000',
-  '111111',
-  '222222',
-  '333333',
-  '444444',
-  '555555',
-  '666666',
-  '777777',
-  '888888',
-  '999999',
-  '123456',
-  '654321',
-  '012345',
-  '543210',
-  '234567',
-  '765432',
-  '345678',
-  '876543',
-  '456789',
-  '987654'
-]);
-
 /**
  * Generates a unique-style alphanumeric Lab Invite Code like MOL-7X92.
  */
@@ -122,23 +98,7 @@ async function findLabByInviteCode(rawCode) {
 }
 
 /**
- * Validates that a PIN is strictly 6 digits (0-9) and not a weak sequential/repeating pattern.
- */
-function validateSixDigitPin(pin) {
-  if (!/^\d{6}$/.test(pin)) {
-    return { valid: false, message: 'Password must contain exactly 6 numeric digits (0–9 only).' };
-  }
-  if (/^(\d)\1{5}$/.test(pin) || WEAK_PINS.has(pin)) {
-    return {
-      valid: false,
-      message: 'Weak PIN rejected: avoid repeating (e.g. 111111) or sequential digits (e.g. 123456, 654321).'
-    };
-  }
-  return { valid: true, message: '' };
-}
-
-/**
- * Reusable 6-box auto-advancing tactile light-mode numeric PIN input with paste & visibility toggle.
+ * Reusable 6-box auto-advancing tactile light-mode numeric Bench Key input with paste & visibility toggle.
  */
 function SixDigitPinBoxes({ label, value, onChange, showPin, onToggleShow, idPrefix, autoFocus = false }) {
   const inputRefs = useRef([]);
@@ -339,18 +299,16 @@ export default function StudentOnboardingModal({
   const [orcidId, setOrcidId] = useState(existingProfile?.orcidId || '');
   const [profileUrl, setProfileUrl] = useState(existingProfile?.profileUrl || '');
 
-  // Optional 6-Digit Numeric Password (PIN) — keeps Google / Email passwords untouched unless explicitly enabled
-  const hasExistingPin = Boolean(existingProfile?.hasNumericPin);
-  const [shouldUpdatePin, setShouldUpdatePin] = useState(false);
+  // 6-Digit Bench Lock Key (5-min inactivity screensaver lock; separate from Google/Email login password)
+  const hasExistingPin = Boolean(existingProfile?.benchPinHash);
+  const [shouldUpdatePin, setShouldUpdatePin] = useState(!hasExistingPin);
   const [pinValue, setPinValue] = useState('');
   const [confirmPinValue, setConfirmPinValue] = useState('');
   const [showPin, setShowPin] = useState(false);
 
-  // Submission & Recent-Login Re-auth state
+  // Submission state
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [needsRecentLogin, setNeedsRecentLogin] = useState(false);
-  const [reauthPassword, setReauthPassword] = useState('');
 
   const handleFullLegalNameChange = (val) => {
     setFullLegalName(val);
@@ -419,69 +377,8 @@ export default function StudentOnboardingModal({
   const resolvedStudentDegree =
     degreeSelection === 'Other (Custom)' ? customDegree.trim() : degreeSelection;
 
-  const pinValidation = shouldUpdatePin ? validateSixDigitPin(pinValue) : { valid: true, message: '' };
+  const pinValidation = shouldUpdatePin ? validateBenchPin(pinValue) : { valid: true, message: '' };
   const pinsMatch = !shouldUpdatePin || (pinValue.length === 6 && pinValue === confirmPinValue);
-
-  const hasPasswordProvider = Boolean(
-    user?.providerData?.some((p) => p?.providerId === 'password')
-  );
-  const hasGoogleProvider = Boolean(
-    user?.providerData?.some((p) => p?.providerId === 'google.com')
-  );
-
-  const applyPinCredentialToAuth = async () => {
-    if (!shouldUpdatePin) return;
-    if (!user?.email) {
-      throw new Error('Authenticated user email is required to set a numeric login PIN.');
-    }
-
-    if (!hasPasswordProvider) {
-      try {
-        const cred = EmailAuthProvider.credential(user.email, pinValue);
-        await linkWithCredential(user, cred);
-      } catch (linkErr) {
-        if (linkErr?.code === 'auth/provider-already-linked' || linkErr?.code === 'auth/credential-already-in-use') {
-          await updatePassword(user, pinValue);
-        } else {
-          throw linkErr;
-        }
-      }
-    } else {
-      await updatePassword(user, pinValue);
-    }
-  };
-
-  const handleGoogleReauthAndSave = async () => {
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      await reauthenticateWithPopup(user, googleProvider);
-      setNeedsRecentLogin(false);
-      await executeSave();
-    } catch (err) {
-      setErrorMsg(err?.message || 'Re-authentication with Google failed.');
-      setSubmitting(false);
-    }
-  };
-
-  const handlePasswordReauthAndSave = async () => {
-    if (!reauthPassword) {
-      setErrorMsg('Please enter your previous password to verify your identity.');
-      return;
-    }
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      const cred = EmailAuthProvider.credential(user.email, reauthPassword);
-      await reauthenticateWithCredential(user, cred);
-      setNeedsRecentLogin(false);
-      setReauthPassword('');
-      await executeSave();
-    } catch (err) {
-      setErrorMsg('Verification failed: ' + (err?.message || 'Check your previous password.'));
-      setSubmitting(false);
-    }
-  };
 
   const executeSave = async () => {
     setErrorMsg('');
@@ -516,13 +413,13 @@ export default function StudentOnboardingModal({
     }
 
     if (shouldUpdatePin) {
-      const check = validateSixDigitPin(pinValue);
+      const check = validateBenchPin(pinValue);
       if (!check.valid) {
         setErrorMsg(check.message);
         return;
       }
       if (pinValue !== confirmPinValue) {
-        setErrorMsg('PIN confirmation does not match. Both 6-digit fields must be identical.');
+        setErrorMsg('Bench Key confirmation does not match. Both 6-digit fields must be identical.');
         return;
       }
     }
@@ -530,21 +427,11 @@ export default function StudentOnboardingModal({
     setSubmitting(true);
 
     try {
-      // 1. Apply 6-digit numeric password to Firebase Auth (never stored plaintext in Firestore)
+      // 1. Compute SHA-256 Bench Key hash locally (keeps Google / Email password unchanged)
+      let nextBenchPinHash = existingProfile?.benchPinHash || '';
       if (shouldUpdatePin) {
-        try {
-          await applyPinCredentialToAuth();
-        } catch (authErr) {
-          if (authErr?.code === 'auth/requires-recent-login') {
-            setNeedsRecentLogin(true);
-            setErrorMsg(
-              'Security verification required: please re-verify your current session below to apply your new 6-digit login PIN.'
-            );
-            setSubmitting(false);
-            return;
-          }
-          throw authErr;
-        }
+        nextBenchPinHash = await hashBenchPin(pinValue, user.uid);
+        saveLocalBenchPinHash(user.uid, nextBenchPinHash);
       }
 
       // 2. Sync display name on Firebase Auth user
@@ -678,7 +565,10 @@ export default function StudentOnboardingModal({
         assignedLabName: resolvedAssignedLab,
         labId: linkedLabId || '',
         profileCompleted: true,
-        hasNumericPin: shouldUpdatePin ? true : hasExistingPin,
+        hasNumericPin: Boolean(nextBenchPinHash),
+        hasBenchPin: Boolean(nextBenchPinHash),
+        benchPinHash: nextBenchPinHash,
+        benchLockTimeoutMinutes: BENCH_LOCK_TIMEOUT_MINUTES,
         ...(shouldUpdatePin ? { pinUpdatedAt: serverTimestamp() } : {}),
         updatedAt: serverTimestamp()
       };
@@ -746,11 +636,12 @@ export default function StudentOnboardingModal({
     await executeSave();
   };
 
-  const requiredTotal = selectedRole === 'pi' ? 3 : 2;
+  const requiredTotal = selectedRole === 'pi' ? 4 : 3;
   const completedRequiredCount =
     (fullLegalName.trim() ? 1 : 0) +
     (universityName.trim() ? 1 : 0) +
-    (selectedRole === 'pi' ? (department.trim() && officialLabName.trim() ? 1 : 0) : 0);
+    (selectedRole === 'pi' ? (department.trim() && officialLabName.trim() ? 1 : 0) : 0) +
+    (!shouldUpdatePin || (pinValidation.valid && pinsMatch) ? 1 : 0);
 
   return (
     <div
@@ -998,70 +889,6 @@ export default function StudentOnboardingModal({
                 <span>⚠️</span>
                 <span>{errorMsg}</span>
               </div>
-
-              {needsRecentLogin && (
-                <div
-                  style={{
-                    marginTop: '12px',
-                    paddingTop: '12px',
-                    borderTop: '1px solid #FECDD3',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '10px',
-                    alignItems: 'center'
-                  }}
-                >
-                  {hasGoogleProvider && (
-                    <button
-                      type="button"
-                      onClick={handleGoogleReauthAndSave}
-                      disabled={submitting}
-                      style={{
-                        background: '#FFFFFF',
-                        color: '#0F172A',
-                        border: '1px solid #CBD5E1',
-                        borderRadius: '10px',
-                        padding: '8px 14px',
-                        fontSize: '12px',
-                        fontWeight: '600',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Re-verify with Google & Save PIN
-                    </button>
-                  )}
-                  {hasPasswordProvider && (
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flex: 1, minWidth: '240px' }}>
-                      <input
-                        type="password"
-                        placeholder="Enter current password to verify"
-                        value={reauthPassword}
-                        onChange={(e) => setReauthPassword(e.target.value)}
-                        className="molqen-light-input"
-                        style={{ ...inputStyle, flex: 1, height: '38px' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={handlePasswordReauthAndSave}
-                        disabled={submitting}
-                        style={{
-                          background: '#0D9488',
-                          color: '#FFFFFF',
-                          border: 'none',
-                          borderRadius: '10px',
-                          padding: '9px 14px',
-                          fontSize: '12px',
-                          fontWeight: '600',
-                          cursor: 'pointer',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        Verify & Save
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -1777,7 +1604,7 @@ export default function StudentOnboardingModal({
             </div>
           </section>
 
-          {/* SECTION D: MANDATORY 6-DIGIT NUMERIC PASSWORD (PIN) FOR BOTH ROLES */}
+          {/* SECTION D: 6-DIGIT BENCH LOCK KEY FOR 5-MINUTE SCREENSAVER TIMEOUT */}
           <section
             style={{
               ...cardStyle,
@@ -1787,11 +1614,11 @@ export default function StudentOnboardingModal({
           >
             <div style={{ ...sectionHeaderStyle, justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                <span style={sectionBadgeStyle}>Security PIN</span>
+                <span style={sectionBadgeStyle}>Bench Key</span>
                 <div>
-                  <h2 style={sectionTitleStyle}>6-Digit Numeric Bench Password (Optional)</h2>
+                  <h2 style={sectionTitleStyle}>6-Digit Bench Lock Key (5-Min Auto-Screensaver)</h2>
                   <p style={sectionSubtitleStyle}>
-                    Optionally link a numbers-only 6-digit login PIN for fast {selectedRole === 'pi' ? 'faculty/office' : 'bench'} sign-ins, or keep using Google / Email & Password.
+                    After 5 minutes of inactivity, MOLQEN OS locks into a screensaver mode that only unlocks with this 6-digit Bench Key (your Google / Email password stays unchanged).
                   </p>
                 </div>
               </div>
@@ -1815,10 +1642,12 @@ export default function StudentOnboardingModal({
                 }}
               >
                 {shouldUpdatePin
-                  ? 'Cancel PIN Setup'
+                  ? hasExistingPin
+                    ? 'Keep Existing Bench Key'
+                    : 'Skip Auto-Lock for Now'
                   : hasExistingPin
-                    ? '🔐 Reset 6-Digit PIN'
-                    : '🔐 Set Optional 6-Digit PIN'}
+                    ? '🔐 Change Bench Key'
+                    : '🔐 Set 6-Digit Bench Key'}
               </button>
             </div>
 
@@ -1826,7 +1655,7 @@ export default function StudentOnboardingModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
                   <SixDigitPinBoxes
-                    label="Create 6-Digit Numeric Password"
+                    label="Create 6-Digit Bench Key"
                     value={pinValue}
                     onChange={setPinValue}
                     showPin={showPin}
@@ -1835,7 +1664,7 @@ export default function StudentOnboardingModal({
                   />
 
                   <SixDigitPinBoxes
-                    label="Confirm 6-Digit Numeric Password"
+                    label="Confirm 6-Digit Bench Key"
                     value={confirmPinValue}
                     onChange={setConfirmPinValue}
                     showPin={showPin}
@@ -1865,7 +1694,7 @@ export default function StudentOnboardingModal({
                     {pinValue.length === 6 && pinValidation.valid ? '✓' : '○'} No weak patterns (111111, 123456, 654321)
                   </span>
                   <span style={{ color: pinValue.length === 6 && pinsMatch ? '#0D9488' : '#64748B', fontWeight: '500' }}>
-                    {pinValue.length === 6 && pinsMatch ? '✓' : '○'} PINs match
+                    {pinValue.length === 6 && pinsMatch ? '✓' : '○'} Bench Keys match
                   </span>
                 </div>
 
@@ -1876,37 +1705,37 @@ export default function StudentOnboardingModal({
                 )}
                 {confirmPinValue.length === 6 && !pinsMatch && (
                   <div style={{ color: '#BE123C', fontSize: '12px', fontWeight: '600' }}>
-                    ⚠️ Confirmation PIN does not match.
+                    ⚠️ Confirmation Bench Key does not match.
                   </div>
                 )}
 
                 <div style={{ fontSize: '11.5px', color: '#64748B', lineHeight: '1.5' }}>
-                  🔒 <strong>Zero-Plaintext Guarantee:</strong> Your 6-digit PIN is bound directly to your Firebase Authentication credential and is never stored in plaintext inside Firestore.
+                  🔒 <strong>Zero-Plaintext Guarantee:</strong> Your 6-digit Bench Key is salted and hashed with SHA-256 to guard the 5-minute screensaver lock and is never stored in plaintext.
                 </div>
               </div>
             ) : (
               <div
                 style={{
-                  background: '#F0F9FF',
-                  border: '1px solid rgba(186, 230, 253, 0.9)',
+                  background: hasExistingPin ? '#F0F9FF' : '#FFFBEB',
+                  border: `1px solid ${hasExistingPin ? 'rgba(186, 230, 253, 0.9)' : '#FDE68A'}`,
                   borderRadius: '12px',
                   padding: '12px 16px',
                   fontSize: '12.5px',
-                  color: '#0369A1',
+                  color: hasExistingPin ? '#0369A1' : '#92400E',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '10px'
                 }}
               >
-                <span>✓</span>
+                <span>{hasExistingPin ? '✓' : 'ℹ️'}</span>
                 <span>
                   {hasExistingPin ? (
                     <>
-                      Your 6-digit numeric login PIN is active on Firebase Auth. Click <strong>Reset 6-Digit PIN</strong> above if you wish to change it.
+                      Your 6-digit Bench Key & 5-minute inactivity screensaver lock are active. Click <strong>Change Bench Key</strong> above anytime to update it.
                     </>
                   ) : (
                     <>
-                      Your Google or Email & Password login stays active. You can click <strong>Set Optional 6-Digit PIN</strong> above anytime if you also want quick numeric PIN sign-in.
+                      5-minute screensaver lock is currently skipped. Click <strong>Set 6-Digit Bench Key</strong> above to enable automatic idle lock protection.
                     </>
                   )}
                 </span>

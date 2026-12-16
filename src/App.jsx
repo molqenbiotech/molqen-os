@@ -42,7 +42,15 @@ import CookieConsent from './components/CookieConsent';
 import CommandPalette from './components/CommandPalette';
 import ShortcutsModal from './components/ShortcutsModal';
 import StudentOnboardingModal from './components/StudentOnboardingModal';
+import BenchLockScreen from './components/BenchLockScreen';
 import Toast from './components/Toast';
+import {
+  BENCH_LOCK_TIMEOUT_MS,
+  getLocalBenchPinHash,
+  saveLocalBenchPinHash,
+  getSessionBenchLockState,
+  setSessionBenchLocked
+} from './utils/benchLock';
 import { showToast } from './utils/toast';
 import {
   isAudioFeedbackEnabled,
@@ -258,6 +266,27 @@ export default function App() {
   const [userProfile, setUserProfile] = useState(null);
   const [profileSyncReady, setProfileSyncReady] = useState(false);
   const [copiedInviteCode, setCopiedInviteCode] = useState(false);
+  const [isBenchLocked, setIsBenchLocked] = useState(false);
+  const [benchLockReason, setBenchLockReason] = useState('idle');
+
+  const activeBenchPinHash =
+    userProfile?.benchPinHash || (user?.uid ? getLocalBenchPinHash(user.uid) : '');
+
+  const lockBenchWithReason = (reason = 'idle') => {
+    if (!user?.uid || !activeBenchPinHash) return;
+    setBenchLockReason(reason);
+    setIsBenchLocked(true);
+    setSessionBenchLocked(user.uid, true, reason);
+  };
+
+  const unlockBenchSession = () => {
+    if (user?.uid) {
+      setSessionBenchLocked(user.uid, false);
+    }
+    setIsBenchLocked(false);
+    playTactileClick();
+    showToast('Workbench unlocked with Bench Key', { type: 'success', icon: '🔓' });
+  };
 
   const handleCopyInviteCode = async (code) => {
     if (!code) return;
@@ -292,6 +321,10 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (user?.uid) {
+      setSessionBenchLocked(user.uid, false);
+    }
+    setIsBenchLocked(false);
     resetSessionUiState();
     try {
       await signOut(auth);
@@ -413,6 +446,13 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         setLoading(true);
+        if (getLocalBenchPinHash(currentUser.uid)) {
+          const savedLock = getSessionBenchLockState(currentUser.uid);
+          if (savedLock.locked) {
+            setBenchLockReason(savedLock.reason || 'idle');
+            setIsBenchLocked(true);
+          }
+        }
         setUser((prev) => {
           if (prev && prev.uid !== currentUser.uid) {
             resetSessionUiState();
@@ -420,6 +460,7 @@ export default function App() {
           return currentUser;
         });
       } else {
+        setIsBenchLocked(false);
         resetSessionUiState();
         setUser(null);
         setLoading(false);
@@ -437,7 +478,16 @@ export default function App() {
     const unsubProfile = onSnapshot(
       userDocRef,
       (snap) => {
-        setUserProfile(snap.exists() ? snap.data() : null);
+        const data = snap.exists() ? snap.data() : null;
+        if (data?.benchPinHash) {
+          saveLocalBenchPinHash(user.uid, data.benchPinHash);
+          const savedLock = getSessionBenchLockState(user.uid);
+          if (savedLock.locked) {
+            setBenchLockReason(savedLock.reason || 'idle');
+            setIsBenchLocked(true);
+          }
+        }
+        setUserProfile(data);
         setProfileSyncReady(true);
       },
       (err) => {
@@ -448,6 +498,61 @@ export default function App() {
 
     return () => unsubProfile();
   }, [user?.uid]);
+
+  // 1c. Enforce 5-minute inactivity screensaver timeout
+  useEffect(() => {
+    if (
+      !user?.uid ||
+      userProfile?.profileCompleted !== true ||
+      !activeBenchPinHash ||
+      isBenchLocked ||
+      showOnboardingEdit
+    ) {
+      return;
+    }
+
+    let lastActivityAt = Date.now();
+    let idleTimerId = null;
+
+    const scheduleIdleLock = () => {
+      if (idleTimerId) clearTimeout(idleTimerId);
+      idleTimerId = setTimeout(() => {
+        setBenchLockReason('idle');
+        setIsBenchLocked(true);
+        setSessionBenchLocked(user.uid, true, 'idle');
+      }, BENCH_LOCK_TIMEOUT_MS);
+    };
+
+    const handleUserActivity = () => {
+      const nowMs = Date.now();
+      if (nowMs - lastActivityAt < 1000) return;
+      lastActivityAt = nowMs;
+      scheduleIdleLock();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (Date.now() - lastActivityAt >= BENCH_LOCK_TIMEOUT_MS) {
+          setBenchLockReason('idle');
+          setIsBenchLocked(true);
+          setSessionBenchLocked(user.uid, true, 'idle');
+        } else {
+          scheduleIdleLock();
+        }
+      }
+    };
+
+    scheduleIdleLock();
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
+    events.forEach((evt) => window.addEventListener(evt, handleUserActivity, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (idleTimerId) clearTimeout(idleTimerId);
+      events.forEach((evt) => window.removeEventListener(evt, handleUserActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user?.uid, userProfile?.profileCompleted, activeBenchPinHash, isBenchLocked, showOnboardingEdit]);
 
   // 2. Real-time Active User Presence Heartbeat
   useEffect(() => {
@@ -1733,6 +1838,41 @@ export default function App() {
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={() => {
+                if (activeBenchPinHash) {
+                  playTactileClick();
+                  lockBenchWithReason('manual');
+                } else {
+                  playTactileClick();
+                  setShowOnboardingEdit(true);
+                }
+              }}
+              className="tactile-pill-btn"
+              title={
+                activeBenchPinHash
+                  ? 'Lock workbench screensaver immediately (auto-locks after 5 min idle)'
+                  : 'Set your 6-digit Bench Key for 5-min auto-lock screensaver'
+              }
+              style={{
+                background: activeBenchPinHash ? '#F0FDFA' : '#FFFBEB',
+                border: `1px solid ${activeBenchPinHash ? '#99F6E4' : '#FDE68A'}`,
+                color: activeBenchPinHash ? '#0F766E' : '#B45309',
+                borderRadius: '20px',
+                padding: '4px 10px',
+                fontSize: '11px',
+                fontWeight: '700',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <span>{activeBenchPinHash ? '🔒 Lock Bench' : '🔐 Set Bench Key'}</span>
+            </button>
+
             <div style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -1813,7 +1953,7 @@ export default function App() {
                     style={avatarMenuItemStyle}
                   >
                     <span>🪪</span>
-                    <span>Researcher Profile & PIN</span>
+                    <span>Researcher Profile & Bench Key</span>
                   </button>
 
                   <button
@@ -1826,8 +1966,23 @@ export default function App() {
                     style={avatarMenuItemStyle}
                   >
                     <span>🔐</span>
-                    <span>Edit Profile & Security PIN</span>
+                    <span>Edit Profile & Bench Key</span>
                   </button>
+
+                  {activeBenchPinHash && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAvatarMenu(false);
+                        playTactileClick();
+                        lockBenchWithReason('manual');
+                      }}
+                      style={avatarMenuItemStyle}
+                    >
+                      <span>🛡️</span>
+                      <span>Lock Bench Now (5m Auto)</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2186,8 +2341,8 @@ export default function App() {
                 <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: '#F8FAFC', color: '#334155', border: '1px solid #E2E8F0' }}>
                   {isProfilePI ? '🎓 Professor / Principal Investigator' : '🔬 Student / Research Scholar'}
                 </span>
-                <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: userProfile?.hasNumericPin ? '#F0F9FF' : '#FFFBEB', color: userProfile?.hasNumericPin ? '#0369A1' : '#B45309', border: `1px solid ${userProfile?.hasNumericPin ? 'rgba(186, 230, 253, 0.9)' : '#FDE68A'}` }}>
-                  {userProfile?.hasNumericPin ? '🔐 6-Digit Bench PIN Active' : '⚠️ PIN Pending'}
+                <span style={{ fontSize: '11px', fontWeight: '600', padding: '3px 10px', borderRadius: '20px', background: activeBenchPinHash ? '#F0F9FF' : '#FFFBEB', color: activeBenchPinHash ? '#0369A1' : '#B45309', border: `1px solid ${activeBenchPinHash ? 'rgba(186, 230, 253, 0.9)' : '#FDE68A'}` }}>
+                  {activeBenchPinHash ? '🔒 Bench Key Active (5m Auto-Lock)' : '⚠️ Bench Key Not Set'}
                 </span>
               </div>
             </div>
@@ -2350,7 +2505,7 @@ export default function App() {
                   cursor: 'pointer'
                 }}
               >
-                🔐 Edit Profile & Security PIN
+                🔐 Edit Profile & Bench Key
               </button>
 
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -2469,6 +2624,19 @@ export default function App() {
 
       {/* 11. GLOBAL TACTILE TOAST NOTIFICATIONS */}
       <Toast />
+
+      {/* 12. 5-MINUTE INACTIVITY SCREENSAVER & BENCH KEY LOCK OVERLAY */}
+      {isBenchLocked && activeBenchPinHash && (
+        <BenchLockScreen
+          user={user}
+          userProfile={userProfile}
+          currentLab={currentLab}
+          expectedHash={activeBenchPinHash}
+          lockReason={benchLockReason}
+          onUnlock={unlockBenchSession}
+          onSignOut={handleSignOut}
+        />
+      )}
 
     </div>
   );
