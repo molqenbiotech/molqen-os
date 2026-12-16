@@ -310,6 +310,7 @@ export default function BenchLockScreen({
           zIndex: 2,
           width: '100%',
           maxWidth: '420px',
+          boxSizing: 'border-box',
           background: '#FFFFFF',
           border: '1px solid #E2E8F0',
           borderRadius: '22px',
@@ -375,13 +376,23 @@ export default function BenchLockScreen({
         </div>
 
         {/* Primary 6 Digit Boxes */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '8px', marginBottom: isSetupMode ? '12px' : '14px' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+            gap: '8px',
+            width: '100%',
+            boxSizing: 'border-box',
+            marginBottom: isSetupMode ? '12px' : '14px'
+          }}
+        >
           {Array.from({ length: 6 }, (_, idx) => (
             <input
               key={idx}
               ref={(el) => {
                 boxRefs.current[idx] = el;
               }}
+              size={1}
               type={showDigits ? 'text' : 'password'}
               inputMode="numeric"
               maxLength={1}
@@ -400,7 +411,12 @@ export default function BenchLockScreen({
               onKeyDown={(e) => handleBoxKeyDown(idx, e, pin, setPin, boxRefs)}
               aria-label={`Bench Key digit ${idx + 1}`}
               style={{
-                height: '46px',
+                width: '100%',
+                minWidth: 0,
+                maxWidth: '100%',
+                height: '48px',
+                padding: 0,
+                boxSizing: 'border-box',
                 textAlign: 'center',
                 fontSize: '19px',
                 fontWeight: '700',
@@ -421,13 +437,23 @@ export default function BenchLockScreen({
             <div style={{ fontSize: '12px', color: '#64748B', fontWeight: '600', marginBottom: '8px', textAlign: 'center' }}>
               Confirm 6-Digit Bench Key
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '8px', marginBottom: '14px' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+                gap: '8px',
+                width: '100%',
+                boxSizing: 'border-box',
+                marginBottom: '14px'
+              }}
+            >
               {Array.from({ length: 6 }, (_, idx) => (
                 <input
                   key={idx}
                   ref={(el) => {
                     confirmRefs.current[idx] = el;
                   }}
+                  size={1}
                   type={showDigits ? 'text' : 'password'}
                   inputMode="numeric"
                   maxLength={1}
@@ -438,7 +464,12 @@ export default function BenchLockScreen({
                   onKeyDown={(e) => handleBoxKeyDown(idx, e, confirmPin, setConfirmPin, confirmRefs)}
                   aria-label={`Confirm Bench Key digit ${idx + 1}`}
                   style={{
-                    height: '46px',
+                    width: '100%',
+                    minWidth: 0,
+                    maxWidth: '100%',
+                    height: '48px',
+                    padding: 0,
+                    boxSizing: 'border-box',
                     textAlign: 'center',
                     fontSize: '19px',
                     fontWeight: '700',
@@ -474,7 +505,7 @@ export default function BenchLockScreen({
         )}
 
         {/* Tactile Clinical Light 0-9 Keypad */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px', marginBottom: '14px' }}>
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
             <button
               key={d}
@@ -609,6 +640,8 @@ export default function BenchLockScreen({
 }
 
 const lightKeypadBtnStyle = {
+  width: '100%',
+  boxSizing: 'border-box',
   height: '40px',
   borderRadius: '10px',
   border: '1px solid #E2E8F0',
