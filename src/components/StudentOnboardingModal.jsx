@@ -14,7 +14,6 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import {
-  BENCH_LOCK_TIMEOUT_MINUTES,
   validateBenchPin,
   hashBenchPin,
   saveLocalBenchPinHash
@@ -568,7 +567,6 @@ export default function StudentOnboardingModal({
         hasNumericPin: Boolean(nextBenchPinHash),
         hasBenchPin: Boolean(nextBenchPinHash),
         benchPinHash: nextBenchPinHash,
-        benchLockTimeoutMinutes: BENCH_LOCK_TIMEOUT_MINUTES,
         ...(shouldUpdatePin ? { pinUpdatedAt: serverTimestamp() } : {}),
         updatedAt: serverTimestamp()
       };
@@ -1604,7 +1602,7 @@ export default function StudentOnboardingModal({
             </div>
           </section>
 
-          {/* SECTION D: 6-DIGIT BENCH LOCK KEY FOR 5-MINUTE SCREENSAVER TIMEOUT */}
+          {/* SECTION D: 6-DIGIT BENCH LOCK KEY (OPTIONAL MANUAL SCREEN LOCK) */}
           <section
             style={{
               ...cardStyle,
@@ -1616,9 +1614,9 @@ export default function StudentOnboardingModal({
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
                 <span style={sectionBadgeStyle}>Bench Key</span>
                 <div>
-                  <h2 style={sectionTitleStyle}>6-Digit Bench Lock Key (5-Min Auto-Screensaver)</h2>
+                  <h2 style={sectionTitleStyle}>6-Digit Bench Lock Key</h2>
                   <p style={sectionSubtitleStyle}>
-                    After 5 minutes of inactivity, MOLQEN OS locks into a screensaver mode that only unlocks with this 6-digit Bench Key (your Google / Email password stays unchanged).
+                    Set a 6-digit numeric Bench Key so you can click Lock Screen anytime to lock your page when stepping away (your Google / Email password stays unchanged).
                   </p>
                 </div>
               </div>
@@ -1644,7 +1642,7 @@ export default function StudentOnboardingModal({
                 {shouldUpdatePin
                   ? hasExistingPin
                     ? 'Keep Existing Bench Key'
-                    : 'Skip Auto-Lock for Now'
+                    : 'Skip for Now'
                   : hasExistingPin
                     ? '🔐 Change Bench Key'
                     : '🔐 Set 6-Digit Bench Key'}
@@ -1710,7 +1708,7 @@ export default function StudentOnboardingModal({
                 )}
 
                 <div style={{ fontSize: '11.5px', color: '#64748B', lineHeight: '1.5' }}>
-                  🔒 <strong>Zero-Plaintext Guarantee:</strong> Your 6-digit Bench Key is salted and hashed with SHA-256 to guard the 5-minute screensaver lock and is never stored in plaintext.
+                  🔒 <strong>Zero-Plaintext Guarantee:</strong> Your 6-digit Bench Key is salted and hashed with SHA-256 to protect manual screen locks and is never stored in plaintext.
                 </div>
               </div>
             ) : (
@@ -1731,11 +1729,11 @@ export default function StudentOnboardingModal({
                 <span>
                   {hasExistingPin ? (
                     <>
-                      Your 6-digit Bench Key & 5-minute inactivity screensaver lock are active. Click <strong>Change Bench Key</strong> above anytime to update it.
+                      Your 6-digit Bench Key is active. Click <strong>Lock Screen</strong> in the top bar anytime you want to lock your workspace, or click <strong>Change Bench Key</strong> above to update it.
                     </>
                   ) : (
                     <>
-                      5-minute screensaver lock is currently skipped. Click <strong>Set 6-Digit Bench Key</strong> above to enable automatic idle lock protection.
+                      Bench Key is not set yet. Click <strong>Set 6-Digit Bench Key</strong> above (or click <strong>Lock Screen</strong> in the top bar anytime) if you want screen-lock protection.
                     </>
                   )}
                 </span>

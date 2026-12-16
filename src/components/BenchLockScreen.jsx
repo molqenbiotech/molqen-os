@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  BENCH_LOCK_TIMEOUT_MINUTES,
   hashBenchPin,
   saveLocalBenchPinHash,
   validateBenchPin,
@@ -12,7 +11,6 @@ export default function BenchLockScreen({
   userProfile,
   currentLab,
   expectedHash,
-  lockReason = 'idle',
   onBenchKeyConfigured,
   onUnlock,
   onCancelSetup,
@@ -26,26 +24,15 @@ export default function BenchLockScreen({
   const [errorMsg, setErrorMsg] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
-  const [cooldownUntil, setCooldownUntil] = useState(0);
-  const [lockedStartedAt] = useState(() => Date.now());
-  const [now, setNow] = useState(() => new Date());
 
   const boxRefs = useRef([]);
   const confirmRefs = useRef([]);
-
-  // Live screensaver clock
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Auto-focus first box on mount / mode change
   useEffect(() => {
     const t = setTimeout(() => boxRefs.current[0]?.focus(), 60);
     return () => clearTimeout(t);
   }, [isSetupMode]);
-
-  const remainingCooldownSec = Math.max(0, Math.ceil((cooldownUntil - now.getTime()) / 1000));
 
   const handleSaveNewBenchKey = async () => {
     setErrorMsg('');
@@ -74,10 +61,6 @@ export default function BenchLockScreen({
 
   const attemptUnlock = async (candidatePin) => {
     if (verifying || isSetupMode) return;
-    if (remainingCooldownSec > 0) {
-      setErrorMsg(`Too many failed attempts. Wait ${remainingCooldownSec}s before retrying.`);
-      return;
-    }
     if (!/^\d{6}$/.test(candidatePin)) {
       setErrorMsg('Enter all 6 numeric digits of your Bench Key.');
       return;
@@ -96,12 +79,7 @@ export default function BenchLockScreen({
         setFailedAttempts(nextFails);
         setPin('');
         setTimeout(() => boxRefs.current[0]?.focus(), 40);
-        if (nextFails >= 5) {
-          setCooldownUntil(Date.now() + 15000);
-          setErrorMsg('5 incorrect attempts. Unlock paused for 15 seconds.');
-        } else {
-          setErrorMsg(`Incorrect 6-digit Bench Key (${nextFails}/5 attempts).`);
-        }
+        setErrorMsg(`Incorrect 6-digit Bench Key (${nextFails} failed attempt${nextFails === 1 ? '' : 's'}).`);
       }
     } finally {
       setVerifying(false);
@@ -196,15 +174,6 @@ export default function BenchLockScreen({
     setPin((prev) => prev.slice(0, -1));
   };
 
-  const formattedTime = now.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  });
-  const formattedDate = now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
-  const elapsedSec = Math.max(0, Math.floor((now.getTime() - lockedStartedAt) / 1000));
-  const elapsedMM = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
-  const elapsedSS = String(elapsedSec % 60).padStart(2, '0');
   const researcherName =
     userProfile?.benchName ||
     userProfile?.fullLegalName ||
@@ -216,7 +185,7 @@ export default function BenchLockScreen({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="MOLQEN OS Clinical Screensaver Lock"
+      aria-label="MOLQEN OS Bench Lock Screen"
       style={{
         position: 'fixed',
         inset: 0,
@@ -234,32 +203,8 @@ export default function BenchLockScreen({
         fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif'
       }}
     >
-      {/* Subtle Clinical Screensaver Ambient Rings */}
-      <div
-        style={{
-          position: 'fixed',
-          width: '580px',
-          height: '580px',
-          borderRadius: '50%',
-          border: '1px solid rgba(13, 148, 136, 0.12)',
-          animation: 'molqenLightFloat 14s ease-in-out infinite',
-          pointerEvents: 'none'
-        }}
-      />
-      <div
-        style={{
-          position: 'fixed',
-          width: '410px',
-          height: '410px',
-          borderRadius: '50%',
-          border: '1px dashed rgba(13, 148, 136, 0.15)',
-          animation: 'molqenLightSpin 48s linear infinite',
-          pointerEvents: 'none'
-        }}
-      />
-
-      {/* Top Screensaver Clock & Active Lab Identity */}
-      <div style={{ textAlign: 'center', marginBottom: '22px', position: 'relative', zIndex: 2 }}>
+      {/* Top Status Pill & Workspace Header */}
+      <div style={{ textAlign: 'center', marginBottom: '20px', position: 'relative', zIndex: 2 }}>
         <div
           style={{
             display: 'inline-flex',
@@ -274,7 +219,7 @@ export default function BenchLockScreen({
             fontWeight: '700',
             letterSpacing: '0.05em',
             textTransform: 'uppercase',
-            marginBottom: '12px'
+            marginBottom: '10px'
           }}
         >
           <span
@@ -288,49 +233,21 @@ export default function BenchLockScreen({
           <span>
             {isSetupMode
               ? 'Configure 6-Digit Bench Key to Lock Screen'
-              : lockReason === 'manual'
-                ? 'MOLQEN Screensaver Lock • Manual Lock Active'
-                : `MOLQEN Screensaver Lock • ${BENCH_LOCK_TIMEOUT_MINUTES}-Min Idle Timeout`}
+              : 'MOLQEN Workbench Locked • Session Protected'}
           </span>
         </div>
 
-        <div
+        <h1
           style={{
-            fontSize: '52px',
+            margin: 0,
+            fontSize: '26px',
             fontWeight: '700',
             color: '#0F172A',
-            letterSpacing: '-0.03em',
-            lineHeight: 1.05,
-            fontVariantNumeric: 'tabular-nums'
+            letterSpacing: '-0.02em'
           }}
         >
-          {formattedTime}
-        </div>
-        <div style={{ fontSize: '13.5px', color: '#64748B', marginTop: '6px', fontWeight: '500' }}>
-          {formattedDate} • {currentLab?.name || 'MOLQEN OS Workbench'}
-        </div>
-        {!isSetupMode && (
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              marginTop: '8px',
-              padding: '3px 10px',
-              borderRadius: '999px',
-              background: '#FFFFFF',
-              border: '1px solid #E2E8F0',
-              fontSize: '11.5px',
-              color: '#0F766E',
-              fontWeight: '600',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-              fontVariantNumeric: 'tabular-nums'
-            }}
-          >
-            <span>⏱</span>
-            <span>Locked {elapsedMM}:{elapsedSS}</span>
-          </div>
-        )}
+          {currentLab?.name || 'MOLQEN OS Workbench'}
+        </h1>
       </div>
 
       {/* Central Clinical Light Card */}
@@ -574,7 +491,7 @@ export default function BenchLockScreen({
           onClick={() => (isSetupMode ? handleSaveNewBenchKey() : attemptUnlock(pin))}
           disabled={
             verifying ||
-            (isSetupMode ? pin.length < 6 || confirmPin.length < 6 : pin.length < 6 || remainingCooldownSec > 0)
+            (isSetupMode ? pin.length < 6 || confirmPin.length < 6 : pin.length < 6)
           }
           style={{
             width: '100%',
@@ -582,11 +499,11 @@ export default function BenchLockScreen({
             borderRadius: '11px',
             border: 'none',
             background:
-              (isSetupMode ? pin.length === 6 && confirmPin.length === 6 : pin.length === 6 && remainingCooldownSec === 0)
+              (isSetupMode ? pin.length === 6 && confirmPin.length === 6 : pin.length === 6)
                 ? '#0D9488'
                 : '#E2E8F0',
             color:
-              (isSetupMode ? pin.length === 6 && confirmPin.length === 6 : pin.length === 6 && remainingCooldownSec === 0)
+              (isSetupMode ? pin.length === 6 && confirmPin.length === 6 : pin.length === 6)
                 ? '#FFFFFF'
                 : '#64748B',
             fontSize: '13px',
@@ -608,9 +525,7 @@ export default function BenchLockScreen({
               : 'Verifying Bench Key...'
             : isSetupMode
               ? 'Save Bench Key & Lock Screen 🔒'
-              : remainingCooldownSec > 0
-                ? `Locked (${remainingCooldownSec}s)`
-                : 'Unlock Workbench →'}
+              : 'Unlock Workbench →'}
         </button>
 
         <div style={{ textAlign: 'center', fontSize: '11.5px', color: '#64748B' }}>
@@ -654,17 +569,6 @@ export default function BenchLockScreen({
           )}
         </div>
       </div>
-
-      <style>{`
-        @keyframes molqenLightFloat {
-          0%, 100% { transform: scale(1) translateY(0px); opacity: 0.7; }
-          50% { transform: scale(1.05) translateY(-8px); opacity: 1; }
-        }
-        @keyframes molqenLightSpin {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-      `}</style>
     </div>
   );
 }
