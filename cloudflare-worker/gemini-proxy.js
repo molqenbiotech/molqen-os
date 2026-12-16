@@ -213,11 +213,19 @@ function buildGeminiRequestBody(body) {
   };
 }
 
-const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'];
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+const EXCLUDED_MODEL_RE = /(tts|audio|image|imagen|veo|embedding|aqa|bisect|robotics)/i;
+
+function isExcludedModel(nameOrDisplay) {
+  return EXCLUDED_MODEL_RE.test(String(nameOrDisplay || ''));
+}
 
 function normalizeModelId(rawModel) {
   const cleaned = String(rawModel || '').trim().replace(/^models\//i, '');
-  return /^gemini-[\w.-]+$/i.test(cleaned) ? cleaned : 'gemini-2.5-flash';
+  if (!/^gemini-[\w.-]+$/i.test(cleaned) || isExcludedModel(cleaned)) {
+    return 'gemini-2.5-flash';
+  }
+  return cleaned;
 }
 
 function buildModelCandidates(requestedModel) {
@@ -225,7 +233,7 @@ function buildModelCandidates(requestedModel) {
   const seen = new Set([primary]);
   const candidates = [primary];
   for (const fallback of FALLBACK_GEMINI_MODELS) {
-    if (!seen.has(fallback)) {
+    if (!seen.has(fallback) && !isExcludedModel(fallback)) {
       seen.add(fallback);
       candidates.push(fallback);
     }
@@ -233,24 +241,46 @@ function buildModelCandidates(requestedModel) {
   return candidates;
 }
 
-async function discoverAvailableFlashModel(apiKey) {
+function isRetryableModelError(status, details) {
+  if (status === 404) return true;
+  if (status === 400) {
+    return /modalit|response|not supported|unsupported|text|generateContent|model|tts|audio/i.test(
+      String(details || '')
+    );
+  }
+  return false;
+}
+
+async function discoverGeneralTextModels(apiKey) {
   try {
     const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(modelsUrl, { method: 'GET' });
-    if (!res.ok) return '';
+    if (!res.ok) return [];
     const data = await res.json();
     const capable = (Array.isArray(data?.models) ? data.models : []).filter(
       (m) =>
         typeof m?.name === 'string' &&
         Array.isArray(m?.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent')
+        m.supportedGenerationMethods.includes('generateContent') &&
+        /^models\/gemini-/i.test(m.name) &&
+        !isExcludedModel(m.name) &&
+        !isExcludedModel(m.displayName)
     );
-    const preferred =
-      capable.find((m) => /gemini.*flash/i.test(m.name)) ||
-      capable.find((m) => /gemini/i.test(m.name));
-    return preferred ? normalizeModelId(preferred.name) : '';
+
+    const ids = capable.map((m) => String(m.name).replace(/^models\//i, ''));
+    const prioritized = [];
+    for (const pref of FALLBACK_GEMINI_MODELS) {
+      const exactOrPrefix = ids.filter((id) => id === pref || id.startsWith(`${pref}-`));
+      for (const match of exactOrPrefix) {
+        if (!prioritized.includes(match)) prioritized.push(match);
+      }
+    }
+    for (const id of ids) {
+      if (!prioritized.includes(id)) prioritized.push(id);
+    }
+    return prioritized.slice(0, 6);
   } catch {
-    return '';
+    return [];
   }
 }
 
@@ -275,22 +305,26 @@ async function callGeminiWithFallback(apiKey, requestedModel, geminiPayload) {
     }
     lastRes = res;
     lastDetails = await res.text().catch(() => '');
-    return { ok: false, status: res.status };
+    return { ok: false, status: res.status, details: lastDetails };
   };
 
   for (const candidate of candidates) {
     const attempt = await tryModel(candidate);
     if (attempt.ok) return attempt;
-    if (attempt.status !== 404) {
+    if (!isRetryableModelError(attempt.status, attempt.details)) {
       return { ok: false, status: lastRes?.status || 502, details: lastDetails, modelUsed: lastModel };
     }
   }
 
-  // Query live models list when all static candidates return HTTP 404
-  const discovered = await discoverAvailableFlashModel(apiKey);
-  if (discovered && !candidates.includes(discovered)) {
+  // Query live models list excluding TTS/audio/image/embedding/robotics models
+  const discoveredModels = await discoverGeneralTextModels(apiKey);
+  for (const discovered of discoveredModels) {
+    if (candidates.includes(discovered)) continue;
     const attempt = await tryModel(discovered);
     if (attempt.ok) return attempt;
+    if (!isRetryableModelError(attempt.status, attempt.details)) {
+      return { ok: false, status: lastRes?.status || 502, details: lastDetails, modelUsed: lastModel };
+    }
   }
 
   return {
