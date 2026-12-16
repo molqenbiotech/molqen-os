@@ -34,7 +34,7 @@ function getCorsHeaders(requestOrigin) {
   return {
     ...(allowedOrigin ? { 'Access-Control-Allow-Origin': allowedOrigin } : {}),
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-firebase-token',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin'
   };
@@ -234,23 +234,27 @@ export default {
       return jsonResponse({ error: 'Forbidden: Origin not allowed by CORS policy' }, 403, corsHeaders);
     }
 
-    // Only allow POST
+    // Accept POST requests on any route path (`/` or `/api/*`) so subpath mismatches never 404
     if (request.method !== 'POST') {
       return jsonResponse({ error: 'Method not allowed. Use POST.' }, 405, corsHeaders);
     }
 
     try {
-      // 2. Verify Firebase ID Token (molqen-33dc9)
+      // 2. Verify Firebase ID Token (molqen-33dc9) from Authorization Bearer or x-firebase-token header
       const authHeader = request.headers.get('Authorization') || '';
-      if (!authHeader.startsWith('Bearer ')) {
+      const altToken = (request.headers.get('x-firebase-token') || '').trim();
+      const idToken = authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : altToken;
+
+      if (!idToken) {
         return jsonResponse(
-          { error: 'Unauthorized: Missing Authorization Bearer Firebase ID token' },
+          { error: 'Unauthorized: Missing Firebase ID token (Authorization Bearer or x-firebase-token)' },
           401,
           corsHeaders
         );
       }
 
-      const idToken = authHeader.slice('Bearer '.length).trim();
       try {
         await verifyFirebaseIdToken(idToken);
       } catch (authErr) {
@@ -305,12 +309,14 @@ export default {
 
       if (!geminiRes.ok) {
         const errorDetails = await geminiRes.text().catch(() => '');
+        // Return 502 if upstream Gemini returns 404 so callers distinguish model errors from worker route 404s
+        const mappedStatus = geminiRes.status === 404 ? 502 : geminiRes.status;
         return jsonResponse(
           {
-            error: `Gemini upstream error (HTTP ${geminiRes.status})`,
+            error: `Gemini upstream error (HTTP ${geminiRes.status}) on model "${safeModel}"`,
             details: errorDetails
           },
-          geminiRes.status,
+          mappedStatus,
           corsHeaders
         );
       }

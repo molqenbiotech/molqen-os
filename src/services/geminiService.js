@@ -81,22 +81,27 @@ export function getUserGoogleAiSession(uid) {
   };
 }
 
+function normalizeProxyUrl(rawUrl) {
+  return String(rawUrl || '').trim().replace(/\/+$/, '');
+}
+
 export function getUserAiSettings(uid) {
   const apiKey =
     (uid ? safeRead(localStorage, `${USER_KEY_PREFIX}_${uid}`) : '') ||
     safeRead(localStorage, USER_KEY_PREFIX);
-  const proxyUrl =
+  const proxyUrl = normalizeProxyUrl(
     (uid ? safeRead(localStorage, `${USER_PROXY_PREFIX}_${uid}`) : '') ||
-    safeRead(localStorage, USER_PROXY_PREFIX);
+      safeRead(localStorage, USER_PROXY_PREFIX)
+  );
   return {
     apiKey: apiKey.trim(),
-    proxyUrl: proxyUrl.trim()
+    proxyUrl
   };
 }
 
 export function saveUserAiSettings({ uid, apiKey = '', proxyUrl = '' }) {
   const cleanKey = String(apiKey || '').trim();
-  const cleanProxy = String(proxyUrl || '').trim();
+  const cleanProxy = normalizeProxyUrl(proxyUrl);
   if (uid) {
     safeWrite(localStorage, `${USER_KEY_PREFIX}_${uid}`, cleanKey);
     safeWrite(localStorage, `${USER_PROXY_PREFIX}_${uid}`, cleanProxy);
@@ -383,8 +388,8 @@ export async function executeAiQuery({
   // --------------------------------------------------------------------------
   // PRIORITY 3: Central MOLQEN Proxy (`VITE_GEMINI_PROXY_URL`)
   // --------------------------------------------------------------------------
-  const envProxy = (import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim();
-  const activeProxyUrl = envProxy || userProxyUrl;
+  const envProxy = normalizeProxyUrl(import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '');
+  const activeProxyUrl = envProxy || normalizeProxyUrl(userProxyUrl);
 
   if (activeProxyUrl) {
     try {
@@ -405,7 +410,12 @@ export async function executeAiQuery({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+          ...(idToken
+            ? {
+                Authorization: `Bearer ${idToken}`,
+                'x-firebase-token': idToken
+              }
+            : {})
         },
         signal: controller.signal,
         body: JSON.stringify({
@@ -431,9 +441,26 @@ export async function executeAiQuery({
         }
       }
 
-      errors.push(`PROXY_HTTP_${res.status}`);
+      const errData = await res.json().catch(() => ({}));
+      const serverMsg = errData?.error || errData?.message || '';
+      if (res.status === 404) {
+        errors.push(
+          serverMsg ||
+            `AI proxy URL returned 404 Not Found (${activeProxyUrl}). Verify VITE_GEMINI_PROXY_URL points to your live Cloudflare Worker.`
+        );
+      } else if (res.status === 401) {
+        errors.push(serverMsg || 'AI proxy rejected authentication (401). Please sign out and sign back in.');
+      } else if (res.status === 403) {
+        errors.push(serverMsg || 'AI proxy blocked this origin or request (403).');
+      } else {
+        errors.push(serverMsg || `AI proxy returned HTTP ${res.status}.`);
+      }
     } catch (err) {
-      errors.push(err.name === 'AbortError' ? 'PROXY_TIMEOUT' : 'PROXY_NETWORK_ERROR');
+      errors.push(
+        err.name === 'AbortError'
+          ? 'AI proxy timed out while generating a response.'
+          : 'Unable to reach AI proxy network endpoint.'
+      );
     }
   }
 

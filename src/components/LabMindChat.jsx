@@ -250,10 +250,10 @@ ${isPI ? '👑 **Faculty Note:** Protocol is verified for GLP compliance and ele
 
 export default function LabMindChat({ currentLab, user, role = 'student' }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [inputPrompt, setInputPrompt] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [cooldown, setCooldown] = useState(0);
-  const cryptoStatus = 'AES-GCM-256 Active';
   const [isAggregating, setIsAggregating] = useState(false);
   const [showAiConfig, setShowAiConfig] = useState(false);
   const [showManualKeySection, setShowManualKeySection] = useState(false);
@@ -262,6 +262,7 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
   const [aiSettingsNonce, setAiSettingsNonce] = useState(0);
   const [aiErrorBanner, setAiErrorBanner] = useState('');
   const messagesEndRef = useRef(null);
+  const textareaRef = useRef(null);
 
   const aiConnection = useMemo(() => {
     void aiSettingsNonce;
@@ -679,821 +680,960 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
     handleSendRef.current = handleSend;
   });
 
+  const conversationMessages = messages.filter((m) => m.id !== 'welcome-init');
+  const isChatEmpty = conversationMessages.length === 0;
+
+  const statusDotColor =
+    aiConnection.tone === 'workspace'
+      ? '#10B981'
+      : aiConnection.tone === 'personal'
+        ? '#0D9488'
+        : '#D97706';
+
+  const statusShortLabel =
+    aiConnection.mode === 'proxy'
+      ? 'Live'
+      : aiConnection.mode === 'google_oauth'
+        ? 'Personal Google'
+        : aiConnection.mode === 'custom_key'
+          ? 'Custom Key'
+          : 'Offline';
+
+  const handleTextareaChange = (e) => {
+    setInputPrompt(e.target.value);
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+    }
+  };
+
+  const handleComposerKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!isTyping && inputPrompt.trim() && cooldown === 0) {
+        handleSend(null);
+        if (textareaRef.current) {
+          textareaRef.current.style.height = '48px';
+        }
+      }
+    }
+  };
+
   return (
     <>
-      {/* 1. FLOATING LAUNCH TRIGGER (When drawer is closed) */}
+      {/* 1. FLOATING LAUNCH TRIGGER (When closed) */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
           className="floating-hover-btn"
-          title="Open MOLQEN Scientific AI Copilot"
+          title="Open MOLQEN AI Co-Pilot"
+          style={{
+            background: '#0F172A',
+            color: '#FFFFFF',
+            border: '1px solid rgba(255,255,255,0.12)',
+            boxShadow: '0 10px 28px rgba(15, 23, 42, 0.22)'
+          }}
         >
-          <span style={{ fontSize: '16px' }}>⚡</span>
+          <span style={{ fontSize: '15px' }}>✦</span>
           <span>Ask MOLQEN AI</span>
-          <span style={{ fontSize: '9px', background: '#065f46', padding: '2px 5px', borderRadius: '8px', color: '#6ee7b7' }}>
-            AES-GCM
-          </span>
         </button>
       )}
 
-      {/* 2. CHAT WINDOW DRAWER (When open) */}
+      {/* 2. EXPANDABLE CLINICAL LIGHT AI WORKSPACE (Docked or Expanded Studio) */}
       {isOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            width: '440px',
-            height: '640px',
-            maxHeight: 'calc(100vh - 48px)',
-            background: '#FFFFFF',
-            borderRadius: '16px',
-            boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.25)',
-            border: '1px solid #E2E8F0',
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            zIndex: 10000
-          }}
-        >
-          {/* Header */}
+        <>
+          {isExpanded && (
+            <div
+              onClick={() => setIsExpanded(false)}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(15, 23, 42, 0.28)',
+                backdropFilter: 'blur(4px)',
+                WebkitBackdropFilter: 'blur(4px)',
+                zIndex: 9999
+              }}
+            />
+          )}
+
           <div
-            style={{
-              padding: '12px 16px',
-              borderBottom: '1px solid #F1F5F9',
-              background: '#FFFFFF',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between'
-            }}
+            role="dialog"
+            aria-label="MOLQEN AI Studio"
+            style={
+              isExpanded
+                ? {
+                    position: 'fixed',
+                    top: '50%',
+                    left: '50%',
+                    transform: 'translate(-50%, -50%)',
+                    width: '92vw',
+                    maxWidth: '1024px',
+                    height: '86vh',
+                    background: '#FFFFFF',
+                    borderRadius: '20px',
+                    boxShadow: '0 25px 60px -15px rgba(15, 23, 42, 0.18), 0 4px 20px rgba(15, 23, 42, 0.06)',
+                    border: '1px solid rgba(226, 232, 240, 0.95)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden',
+                    zIndex: 10000,
+                    transition: 'all 0.2s ease'
+                  }
+                : {
+                    position: 'fixed',
+                    top: '64px',
+                    right: '16px',
+                    bottom: '16px',
+                    width: 'min(520px, calc(100vw - 32px))',
+                    background: '#FFFFFF',
+                    borderRadius: '18px',
+                    boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.16), 0 4px 16px rgba(15, 23, 42, 0.05)',
+                    border: '1px solid rgba(226, 232, 240, 0.95)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden',
+                    zIndex: 10000,
+                    transition: 'all 0.2s ease'
+                  }
+            }
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '8px',
-                  background: isPI ? '#f3e8ff' : '#ecfdf5',
-                  color: isPI ? '#7c3aed' : '#059669',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '16px',
-                  fontWeight: '700'
-                }}
-              >
-                ⚡
-              </div>
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: '800', color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span>MOLQEN AI</span>
+            {/* Clean Minimal Header */}
+            <div
+              style={{
+                padding: '14px 20px',
+                borderBottom: '1px solid #F1F5F9',
+                background: '#FFFFFF',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexShrink: 0,
+                position: 'relative'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '10px',
+                    background: '#F0FDFA',
+                    border: '1px solid #CCFBF1',
+                    color: '#0D9488',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '15px',
+                    fontWeight: '700',
+                    flexShrink: 0
+                  }}
+                >
+                  ✦
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '15px', fontWeight: '700', color: '#0F172A', letterSpacing: '-0.015em' }}>
+                    MOLQEN AI
+                  </span>
                   <span
                     style={{
-                      fontSize: '9px',
-                      padding: '2px 6px',
-                      borderRadius: '10px',
-                      background: isPI ? '#ede9fe' : '#d1fae5',
-                      color: isPI ? '#6d28d9' : '#065f46',
-                      fontWeight: '700',
-                      textTransform: 'uppercase'
+                      fontSize: '11px',
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      background: isPI ? '#F5F3FF' : '#F0FDFA',
+                      color: isPI ? '#6D28D9' : '#0F766E',
+                      fontWeight: '600'
                     }}
                   >
-                    {userRole} Mode
+                    {isPI ? 'Faculty' : 'Researcher'}
                   </span>
-                </div>
-                <div style={{ fontSize: '10px', color: '#059669', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                  <span>🔒 {cryptoStatus}</span>
-                  <span style={{ color: '#94a3b8' }}>•</span>
-                  <span>{currentLab?.name || 'Workspace'}</span>
-                  <span style={{ color: '#94a3b8' }}>•</span>
+
                   <button
                     type="button"
                     onClick={() => setShowAiConfig((prev) => !prev)}
+                    title="Click to configure AI connection (Workspace Proxy / Personal Google / Key)"
                     style={{
-                      background:
-                        aiConnection.tone === 'workspace'
-                          ? '#ECFDF5'
-                          : aiConnection.tone === 'personal'
-                            ? '#F0FDFA'
-                            : '#FFFBEB',
-                      border: `1px solid ${
-                        aiConnection.tone === 'workspace'
-                          ? '#A7F3D0'
-                          : aiConnection.tone === 'personal'
-                            ? '#99F6E4'
-                            : '#FDE68A'
-                      }`,
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
                       borderRadius: '999px',
-                      padding: '1px 7px',
+                      padding: '2px 9px',
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '4px',
+                      gap: '5px',
                       cursor: 'pointer',
-                      fontSize: '9.5px',
-                      fontWeight: '700',
-                      color:
-                        aiConnection.tone === 'workspace'
-                          ? '#047857'
-                          : aiConnection.tone === 'personal'
-                            ? '#0F766E'
-                            : '#B45309'
+                      fontSize: '11px',
+                      fontWeight: '600',
+                      color: '#334155'
                     }}
-                    title="Open Hybrid AI Connection Settings"
                   >
                     <span
                       style={{
-                        width: '6px',
-                        height: '6px',
+                        width: '7px',
+                        height: '7px',
                         borderRadius: '50%',
-                        background:
-                          aiConnection.tone === 'workspace'
-                            ? '#10B981'
-                            : aiConnection.tone === 'personal'
-                              ? '#0D9488'
-                              : '#D97706'
+                        background: statusDotColor
                       }}
                     />
-                    <span>{aiConnection.label}</span>
+                    <span>{statusShortLabel}</span>
                   </button>
                 </div>
               </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button
-                type="button"
-                onClick={() => setShowAiConfig((prev) => !prev)}
-                className="tactile-pill-btn"
-                style={{
-                  background: '#F8FAFC',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: '6px',
-                  padding: '3px 8px',
-                  fontSize: '10.5px',
-                  fontWeight: '600',
-                  color: '#334155',
-                  cursor: 'pointer'
-                }}
-                title="AI Settings (Personal Google OAuth / API Key)"
-              >
-                ⚙️ AI Settings
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setMessages([defaultWelcomeMessage]);
-                  if (user?.uid && currentLab?.id) {
-                    try {
-                      const qClear = query(
-                        collection(db, 'users', user.uid, 'ai_conversations'),
-                        where('labId', '==', currentLab.id)
-                      );
-                      const snapClear = await getDocs(qClear);
-                      await Promise.all(
-                        snapClear.docs.map((d) =>
-                          deleteDoc(doc(db, 'users', user.uid, 'ai_conversations', d.id))
-                        )
-                      );
-                    } catch (err) {
-                      console.warn('Could not clear remote AI chat history:', err);
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded((prev) => !prev)}
+                  style={headerIconBtnStyle}
+                  title={isExpanded ? 'Dock Co-Pilot to Right Panel' : 'Expand to Centered AI Studio'}
+                >
+                  {isExpanded ? '⤡ Dock' : '⤢ Expand'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMessages([defaultWelcomeMessage]);
+                    setAiErrorBanner('');
+                    if (user?.uid && currentLab?.id) {
+                      try {
+                        const qClear = query(
+                          collection(db, 'users', user.uid, 'ai_conversations'),
+                          where('labId', '==', currentLab.id)
+                        );
+                        const snapClear = await getDocs(qClear);
+                        await Promise.all(
+                          snapClear.docs.map((d) =>
+                            deleteDoc(doc(db, 'users', user.uid, 'ai_conversations', d.id))
+                          )
+                        );
+                      } catch (err) {
+                        console.warn('Could not clear remote AI chat history:', err);
+                      }
                     }
-                  }
-                  showToast('Private AI chat session cleared', { type: 'info', icon: '🧹' });
-                }}
-                className="tactile-pill-btn"
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  padding: '3px 8px',
-                  fontSize: '11px',
-                  color: '#64748b',
-                  cursor: 'pointer'
-                }}
-                title="Clear your private AI chat history for this lab"
-              >
-                🧹 Clear
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="tactile-close-btn"
-                title="Close Drawer"
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Action Suggestion Chips based on Role */}
-          <div
-            style={{
-              display: 'flex',
-              gap: '6px',
-              padding: '8px 14px',
-              background: '#FAFBFC',
-              borderBottom: '1px solid #F1F3F5',
-              overflowX: 'auto',
-              flexShrink: 0
-            }}
-          >
-            {isPI ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setInputPrompt('Generate an executive inventory depletion forecast and highlight critical low-stocks')}
-                  className="tactile-chip"
-                  style={chipStyle}
-                >
-                  📊 Inventory Forecast
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInputPrompt('Analyze equipment reservations and flag scheduling bottlenecks')}
-                  className="tactile-chip"
-                  style={chipStyle}
-                >
-                  ⏱️ Equipment Audit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInputPrompt('Review active grant burn-rate vs scheduled consumables')}
-                  className="tactile-chip"
-                  style={chipStyle}
-                >
-                  💳 Grant Burn-Rate
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setInputPrompt('Calculate 50 µL PCR MasterMix for 12 samples with 10% pipetting excess')}
-                  className="tactile-chip"
-                  style={chipStyle}
-                >
-                  🧬 PCR MasterMix
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInputPrompt('Formulate 500 mL of 1 M Tris-HCl buffer at pH 7.5 (MW: 121.14 g/mol)')}
-                  className="tactile-chip"
-                  style={chipStyle}
-                >
-                  ⚗️ C₁V₁ Formulation
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInputPrompt('Calculate doubling time if E. coli OD600 grew from 0.15 to 0.60 in 45 minutes')}
-                  className="tactile-chip"
-                  style={chipStyle}
-                >
-                  📈 OD600 Kinetics
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* Clinical Light Hybrid AI Connection Popover */}
-          {showAiConfig && (
-            <div
-              style={{
-                padding: '14px',
-                background: '#FFFFFF',
-                borderBottom: '1px solid #E2E8F0',
-                boxShadow: '0 6px 18px rgba(15, 23, 42, 0.06)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px',
-                flexShrink: 0
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#0F172A' }}>
-                    Hybrid Gemini AI Connection
-                  </div>
-                  <div style={{ fontSize: '10.5px', color: '#64748B' }}>
-                    Active: <strong>{aiConnection.label}</strong>
-                    {aiConnection.email ? ` (${aiConnection.email})` : ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAiConfig(false)}
-                  style={{
-                    background: '#F8FAFC',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: '6px',
-                    padding: '3px 7px',
-                    fontSize: '11px',
-                    color: '#64748B',
-                    cursor: 'pointer'
+                    showToast('Chat cleared', { type: 'info', icon: '🧹' });
                   }}
+                  style={headerIconBtnStyle}
+                  title="Clear chat"
+                >
+                  Clear
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  style={{
+                    ...headerIconBtnStyle,
+                    width: '30px',
+                    padding: 0,
+                    justifyContent: 'center',
+                    fontSize: '13px'
+                  }}
+                  title="Close MOLQEN AI"
                 >
                   ✕
                 </button>
               </div>
+            </div>
 
-              {/* 1. Primary 1-Click Google OAuth Option */}
-              {aiConnection.mode === 'google_oauth' ? (
-                <div
-                  style={{
-                    background: '#F0FDFA',
-                    border: '1px solid #99F6E4',
-                    borderRadius: '10px',
-                    padding: '9px 12px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px'
-                  }}
-                >
-                  <div style={{ fontSize: '11.5px', color: '#0F766E', fontWeight: '600' }}>
-                    ✓ Linked Google Quota: {aiConnection.email || 'Connected'}
+            {/* Compact Clinical Light AI Settings Popover */}
+            {showAiConfig && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '62px',
+                  right: '20px',
+                  width: 'min(360px, calc(100% - 40px))',
+                  background: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '14px',
+                  padding: '14px 16px',
+                  boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.16)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  zIndex: 20
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#0F172A' }}>
+                      AI Connection
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#64748B' }}>
+                      {aiConnection.label}
+                      {aiConnection.email ? ` • ${aiConnection.email}` : ''}
+                    </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      disconnectUserGoogleAi(user?.uid);
-                      setAiSettingsNonce((n) => n + 1);
-                      showToast('Disconnected personal Google AI', { type: 'info', icon: '🔌' });
+                    onClick={() => setShowAiConfig(false)}
+                    style={{
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '6px',
+                      width: '24px',
+                      height: '24px',
+                      fontSize: '11px',
+                      color: '#64748B',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {aiConnection.mode === 'google_oauth' ? (
+                  <div
+                    style={{
+                      background: '#F0FDFA',
+                      border: '1px solid #99F6E4',
+                      borderRadius: '10px',
+                      padding: '9px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px'
+                    }}
+                  >
+                    <div style={{ fontSize: '11.5px', color: '#0F766E', fontWeight: '600' }}>
+                      ✓ {aiConnection.email || 'Google Connected'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        disconnectUserGoogleAi(user?.uid);
+                        setAiSettingsNonce((n) => n + 1);
+                        showToast('Disconnected personal Google AI', { type: 'info', icon: '🔌' });
+                      }}
+                      style={{
+                        background: '#FFFFFF',
+                        border: '1px solid #CBD5E1',
+                        color: '#475569',
+                        borderRadius: '7px',
+                        padding: '4px 9px',
+                        fontSize: '11px',
+                        fontWeight: '600',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isConnectingGoogleAi}
+                    onClick={async () => {
+                      setIsConnectingGoogleAi(true);
+                      setAiErrorBanner('');
+                      const res = await connectUserGoogleAi(user?.uid);
+                      setIsConnectingGoogleAi(false);
+                      if (res.connected) {
+                        setAiSettingsNonce((n) => n + 1);
+                        setShowAiConfig(false);
+                        showToast(`Connected Personal Google AI (${res.email})`, {
+                          type: 'success',
+                          icon: '✦'
+                        });
+                      } else if (res.error) {
+                        setAiErrorBanner(res.error);
+                      }
                     }}
                     style={{
-                      background: '#FFFFFF',
-                      border: '1px solid #CBD5E1',
-                      color: '#475569',
-                      borderRadius: '7px',
-                      padding: '4px 9px',
-                      fontSize: '11px',
+                      width: '100%',
+                      padding: '9px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #0D9488',
+                      background: '#0D9488',
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      cursor: isConnectingGoogleAi ? 'wait' : 'pointer'
+                    }}
+                  >
+                    {isConnectingGoogleAi
+                      ? 'Connecting Google Account...'
+                      : 'Connect My Google Account (Use Personal Gemini Quota)'}
+                  </button>
+                )}
+
+                <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowManualKeySection((prev) => !prev)}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
+                      color: '#0F766E',
+                      fontSize: '11.5px',
                       fontWeight: '600',
                       cursor: 'pointer'
                     }}
                   >
-                    Disconnect
+                    {showManualKeySection ? '▾ Hide manual API key' : '▸ Or paste a Gemini API key manually'}
                   </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={isConnectingGoogleAi}
-                  onClick={async () => {
-                    setIsConnectingGoogleAi(true);
-                    setAiErrorBanner('');
-                    const res = await connectUserGoogleAi(user?.uid);
-                    setIsConnectingGoogleAi(false);
-                    if (res.connected) {
-                      setAiSettingsNonce((n) => n + 1);
-                      showToast(`Connected Personal Google AI (${res.email})`, {
-                        type: 'success',
-                        icon: '✨'
-                      });
-                    } else if (res.error) {
-                      setAiErrorBanner(res.error);
-                    }
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: '9px',
-                    border: '1px solid #0D9488',
-                    background: '#0D9488',
-                    color: '#FFFFFF',
-                    fontSize: '11.5px',
-                    fontWeight: '700',
-                    cursor: isConnectingGoogleAi ? 'wait' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <span>🔗</span>
-                  <span>
-                    {isConnectingGoogleAi
-                      ? 'Connecting Google Account...'
-                      : 'Connect My Google Account (Use Personal Gemini Quota)'}
-                  </span>
-                </button>
-              )}
 
-              {/* 2. Collapsible Secondary Option: Paste Gemini API Key */}
-              <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '6px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowManualKeySection((prev) => !prev)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    padding: 0,
-                    color: '#0F766E',
-                    fontSize: '11px',
-                    fontWeight: '600',
-                    cursor: 'pointer',
-                    textDecoration: 'underline'
-                  }}
-                >
-                  {showManualKeySection ? '▾ Hide manual API key entry' : '▸ Or paste a Gemini API key manually'}
-                </button>
-
-                {showManualKeySection && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '8px' }}>
-                    <input
-                      type="password"
-                      placeholder="AIzaSy... (stored only in your browser)"
-                      value={apiKeyInput}
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '7px 10px',
-                        borderRadius: '7px',
-                        border: '1px solid #CBD5E1',
-                        background: '#F8FAFC',
-                        fontSize: '11.5px',
-                        color: '#0F172A',
-                        boxSizing: 'border-box'
-                      }}
-                    />
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          saveUserAiSettings({
-                            uid: user?.uid,
-                            apiKey: apiKeyInput
-                          });
-                          setAiSettingsNonce((n) => n + 1);
-                          setAiErrorBanner('');
-                          setShowAiConfig(false);
-                          showToast('Custom Gemini API Key saved!', { type: 'success', icon: '🔑' });
-                        }}
+                  {showManualKeySection && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '8px' }}>
+                      <input
+                        type="password"
+                        placeholder="AIzaSy..."
+                        value={apiKeyInput}
+                        onChange={(e) => setApiKeyInput(e.target.value)}
                         style={{
-                          flex: 1,
-                          background: '#0F172A',
-                          color: '#FFFFFF',
-                          border: 'none',
-                          borderRadius: '7px',
-                          padding: '6px 10px',
-                          fontSize: '11px',
-                          fontWeight: '700',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setApiKeyInput('');
-                          saveUserAiSettings({ uid: user?.uid, apiKey: '' });
-                          setAiSettingsNonce((n) => n + 1);
-                          showToast('Cleared custom API key', { type: 'info', icon: '🧹' });
-                        }}
-                        style={{
-                          background: '#FFFFFF',
-                          color: '#64748B',
+                          width: '100%',
+                          padding: '8px 10px',
+                          borderRadius: '8px',
                           border: '1px solid #CBD5E1',
-                          borderRadius: '7px',
-                          padding: '6px 10px',
-                          fontSize: '11px',
-                          fontWeight: '600',
-                          cursor: 'pointer'
+                          background: '#F8FAFC',
+                          fontSize: '12px',
+                          color: '#0F172A',
+                          boxSizing: 'border-box'
                         }}
-                      >
-                        Clear
-                      </button>
+                      />
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveUserAiSettings({ uid: user?.uid, apiKey: apiKeyInput });
+                            setAiSettingsNonce((n) => n + 1);
+                            setAiErrorBanner('');
+                            setShowAiConfig(false);
+                            showToast('Gemini API Key saved!', { type: 'success', icon: '🔑' });
+                          }}
+                          style={{
+                            flex: 1,
+                            background: '#0F172A',
+                            color: '#FFFFFF',
+                            border: 'none',
+                            borderRadius: '8px',
+                            padding: '6px 10px',
+                            fontSize: '11.5px',
+                            fontWeight: '600',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setApiKeyInput('');
+                            saveUserAiSettings({ uid: user?.uid, apiKey: '' });
+                            setAiSettingsNonce((n) => n + 1);
+                            showToast('Cleared custom API key', { type: 'info', icon: '🧹' });
+                          }}
+                          style={{
+                            background: '#FFFFFF',
+                            color: '#64748B',
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '8px',
+                            padding: '6px 10px',
+                            fontSize: '11.5px',
+                            fontWeight: '600',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Clear
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Message Stream */}
-          <div
-            style={{
-              flex: 1,
-              padding: '14px',
-              overflowY: 'auto',
-              background: '#FAFBFC',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '12px'
-            }}
-          >
-            {!aiConnection.isConfigured && !aiConnection.hasCentralProxy && (
-              <div
-                style={{
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  borderRadius: '10px',
-                  padding: '9px 12px',
-                  fontSize: '11px',
-                  color: '#92400e',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  lineHeight: '1.4'
-                }}
-              >
-                <span>
-                  <strong>In-Silico Fallback:</strong> Link your Google account or Gemini key in AI Settings for live AI.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowAiConfig(true)}
-                  style={{
-                    background: '#0D9488',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '6px',
-                    padding: '4px 8px',
-                    fontSize: '10.5px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  ⚙️ AI Settings
-                </button>
-              </div>
-            )}
-            {aiErrorBanner && (
-              <div
-                style={{
-                  background: '#FEF2F2',
-                  border: '1px solid #FECACA',
-                  borderRadius: '10px',
-                  padding: '9px 12px',
-                  fontSize: '11px',
-                  color: '#B91C1C',
-                  lineHeight: '1.4'
-                }}
-              >
-                ⚠️ {aiErrorBanner}
-              </div>
-            )}
-            {isAggregating && (
-              <div
-                style={{
-                  alignSelf: 'center',
-                  background: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
-                  borderRadius: '20px',
-                  padding: '4px 12px',
-                  fontSize: '11px',
-                  color: '#15803d',
-                  fontWeight: '600',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}
-              >
-                <span style={{ animation: 'spin 1s linear infinite' }}>⚙️</span>
-                Aggregating live bench telemetry for {currentLab?.name}...
-              </div>
-            )}
-
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                style={{
-                  alignSelf: m.sender === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: '90%'
-                }}
-              >
-                <div
-                  style={{
-                    background: m.sender === 'user' ? '#059669' : '#FFFFFF',
-                    color: m.sender === 'user' ? '#FFFFFF' : '#0F172A',
-                    border: m.sender === 'user' ? 'none' : '1px solid #E2E8F0',
-                    padding: '12px 14px',
-                    borderRadius:
-                      m.sender === 'user'
-                        ? '12px 12px 2px 12px'
-                        : '12px 12px 12px 2px',
-                    fontSize: '13px',
-                    lineHeight: '1.6',
-                    overflowX: 'auto',
-                    boxShadow: m.sender === 'user' ? '0 2px 6px rgba(5, 150, 105, 0.2)' : '0 1px 3px rgba(0, 0, 0, 0.04)'
-                  }}
-                >
-                  {m.sender === 'user' ? (
-                    <div>{m.text}</div>
-                  ) : (
-                    <ReactMarkdown 
-                      remarkPlugins={[remarkGfm, remarkMath]} 
-                      rehypePlugins={[rehypeKatex]}
-                    >
-                      {m.text || (isTyping && m.sender === 'ai' ? '✦ MOLQEN AI analyzing bench context & calculating...' : '')}
-                    </ReactMarkdown>
                   )}
                 </div>
+              </div>
+            )}
 
-                {/* AI Action & Feedback Footer */}
-                {m.sender === 'ai' && m.questionSource && m.text && !isTyping && (
+            {/* Main Canvas: Spacious Message Stream OR Calm Empty State */}
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                background: '#FFFFFF',
+                padding: isExpanded ? '28px 24px' : '20px 18px',
+                display: 'flex',
+                flexDirection: 'column'
+              }}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  maxWidth: isExpanded ? '760px' : '100%',
+                  margin: '0 auto',
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '18px'
+                }}
+              >
+                {aiErrorBanner && (
                   <div
                     style={{
+                      background: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      borderRadius: '12px',
+                      padding: '10px 14px',
+                      fontSize: '12.5px',
+                      color: '#B91C1C',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '8px',
-                      marginTop: '6px',
-                      paddingTop: '6px',
-                      borderTop: '1px solid #F1F3F5'
+                      gap: '10px',
+                      lineHeight: '1.45'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontSize: '10px', color: '#94A3B8' }}>
-                        {m.timestamp || 'Just now'}
-                      </span>
-                      {m.isEncrypted && (
-                        <span style={{ fontSize: '10px', color: '#059669', background: '#ecfdf5', padding: '1px 5px', borderRadius: '4px', fontWeight: '600' }}>
-                          🔒 AES-GCM
-                        </span>
-                      )}
+                    <span>⚠️ {aiErrorBanner}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAiErrorBanner('')}
+                      style={{ background: 'transparent', border: 'none', color: '#B91C1C', cursor: 'pointer', fontSize: '12px' }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                {isAggregating && (
+                  <div
+                    style={{
+                      alignSelf: 'center',
+                      background: '#F0FDFA',
+                      border: '1px solid #CCFBF1',
+                      borderRadius: '999px',
+                      padding: '5px 14px',
+                      fontSize: '12px',
+                      color: '#0F766E',
+                      fontWeight: '600',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <span>⚙️</span>
+                    <span>Reading active lab context for {currentLab?.name || 'workspace'}...</span>
+                  </div>
+                )}
+
+                {isChatEmpty ? (
+                  <div
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      textAlign: 'center',
+                      padding: '32px 12px',
+                      gap: '14px'
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '46px',
+                        height: '46px',
+                        borderRadius: '14px',
+                        background: '#F0FDFA',
+                        border: '1px solid #CCFBF1',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: '#0D9488',
+                        fontSize: '20px'
+                      }}
+                    >
+                      ✦
+                    </div>
+                    <div>
+                      <h3
+                        style={{
+                          margin: '0 0 6px 0',
+                          fontSize: isExpanded ? '22px' : '18px',
+                          fontWeight: '700',
+                          color: '#0F172A',
+                          letterSpacing: '-0.02em'
+                        }}
+                      >
+                        How can I help in the lab today?
+                      </h3>
+                      <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', maxWidth: '420px', lineHeight: '1.5' }}>
+                        Ask about protocols, buffer dilutions, OD kinetics, or formal vendor procurement emails for {currentLab?.name || 'your workspace'}.
+                      </p>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                      {m.learnedStatus === true ? (
-                        <span style={{ fontSize: '11px', color: '#059669', fontWeight: '600' }}>
-                          ✓ Memory Saved
-                        </span>
-                      ) : m.learnedStatus === false ? (
-                        <span style={{ fontSize: '11px', color: '#EF4444' }}>Flagged</span>
-                      ) : (
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '2px',
-                            background: '#F8FAFC',
-                            border: '1px solid #E2E8F0',
-                            borderRadius: '6px',
-                            padding: '2px 4px'
-                          }}
-                        >
-                          <span style={{ fontSize: '10px', color: '#64748B', marginRight: '4px', paddingLeft: '2px' }}>
-                            Accurate?
-                          </span>
-                          <button
-                            type="button"
-                            title="Verified bench calculation"
-                            onClick={() => handleFeedback(m.id, true, m.questionSource, m.text)}
-                            style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '1px 3px', fontSize: '11px' }}
-                          >
-                            👍
-                          </button>
-                          <button
-                            type="button"
-                            title="Inaccurate calculation"
-                            onClick={() => handleFeedback(m.id, false, null, null)}
-                            style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '1px 3px', fontSize: '11px' }}
-                          >
-                            👎
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Copy Protocol Markdown */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        marginTop: '8px'
+                      }}
+                    >
                       <button
                         type="button"
-                        title="Copy protocol to clipboard"
-                        style={feedbackBtnStyle}
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(m.text);
-                            playTactileClick();
-                            showToast('Protocol copied to clipboard!', { type: 'success', icon: '📋' });
-                          } catch {
-                            showToast('Failed to copy to clipboard', { type: 'warning' });
-                          }
-                        }}
+                        onClick={() =>
+                          handleSend(null, 'Draft a formal vendor RFQ email to purchase 2 mL PCR Kit with delivery within 10-12 days')
+                        }
+                        className="molqen-suggestion-pill"
+                        style={chipStyle}
                       >
-                        📋 Copy
+                        ✉️ Draft Vendor RFQ Email
                       </button>
-
-                      {/* Print / PDF Export Button */}
                       <button
                         type="button"
-                        title="Export to Printable Bench Protocol PDF"
-                        style={feedbackBtnStyle}
-                        onClick={() => {
-                          const printWindow = window.open('', '_blank');
-                          printWindow.document.write(`
-                            <html>
-                              <head>
-                                <title>Bench Protocol - ${m.questionSource || 'MOLQEN AI'}</title>
-                                <style>
-                                  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 24px; color: #0f172a; line-height: 1.5; }
-                                  h1 { font-size: 20px; border-bottom: 2px solid #059669; padding-bottom: 8px; margin-bottom: 12px; }
-                                  .meta { color: #64748b; font-size: 12px; margin-bottom: 16px; background: #f8fafc; padding: 10px; border-radius: 6px; }
-                                  hr { border: none; border-top: 1px solid #e2e8f0; margin-bottom: 20px; }
-                                </style>
-                              </head>
-                              <body>
-                                <h1>MOLQEN OS – Bench Protocol Export</h1>
-                                <div class="meta">
-                                  <p><strong>Query:</strong> ${m.questionSource || 'Laboratory Query'}</p>
-                                  <p><strong>Workspace:</strong> ${currentLab?.name || 'Lab Core'} | <strong>Role:</strong> ${userRole}</p>
-                                  <p><strong>Security:</strong> AES-GCM Encrypted Record | <strong>Timestamp:</strong> ${new Date().toLocaleString()}</p>
-                                </div>
-                                <hr />
-                                <div>${m.text.replace(/\\n/g, '<br/>')}</div>
-                                <script>window.print();</script>
-                              </body>
-                            </html>
-                          `);
-                          printWindow.document.close();
-                        }}
+                        onClick={() =>
+                          handleSend(null, 'Calculate a 50 µL PCR MasterMix for 12 reactions with 10% dead volume')
+                        }
+                        className="molqen-suggestion-pill"
+                        style={chipStyle}
                       >
-                        📄 PDF
+                        🧬 Calculate PCR MasterMix
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSend(null, 'Review active lab reagent low-stocks and BSL safety guidelines')
+                        }
+                        className="molqen-suggestion-pill"
+                        style={chipStyle}
+                      >
+                        🛡️ Review SOP & Biosafety
                       </button>
                     </div>
                   </div>
-                )}
-              </div>
-            ))}
-            <div ref={messagesEndRef} />
-          </div>
+                ) : (
+                  conversationMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={m.sender === 'ai' ? 'molqen-ai-card' : undefined}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: m.sender === 'user' ? 'flex-end' : 'stretch',
+                        width: '100%'
+                      }}
+                    >
+                      {m.sender === 'user' ? (
+                        <div
+                          style={{
+                            maxWidth: '82%',
+                            background: '#0F172A',
+                            color: '#FFFFFF',
+                            borderRadius: '18px 18px 4px 18px',
+                            padding: '11px 16px',
+                            fontSize: '14px',
+                            lineHeight: '1.55',
+                            whiteSpace: 'pre-wrap',
+                            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.10)'
+                          }}
+                        >
+                          {m.text}
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            background: 'rgba(248, 250, 252, 0.85)',
+                            border: '1px solid #F1F5F9',
+                            borderRadius: '16px',
+                            padding: '18px 20px',
+                            color: '#1E293B',
+                            fontSize: '14.5px',
+                            lineHeight: '1.68',
+                            overflowX: 'auto'
+                          }}
+                          className="molqen-ai-markdown"
+                        >
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm, remarkMath]}
+                            rehypePlugins={[rehypeKatex]}
+                          >
+                            {m.text || (isTyping ? '✦ Thinking...' : '')}
+                          </ReactMarkdown>
 
-          {/* Input Form */}
-          <form
-            onSubmit={handleSend}
-            style={{
-              padding: '10px 14px',
-              background: '#FFFFFF',
-              borderTop: '1px solid #E2E8F0',
-              display: 'flex',
-              gap: '8px'
-            }}
-          >
-            <input
-              type="text"
-              placeholder={cooldown > 0 ? `Rate limit throttle (${cooldown}s)...` : `Ask bench protocol, formulation, or SOP (${userRole})...`}
-              value={inputPrompt}
-              onChange={(e) => setInputPrompt(e.target.value)}
-              disabled={isTyping || cooldown > 0}
+                          {m.questionSource && m.text && !isTyping && (
+                            <div
+                              className="molqen-ai-actions"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: '8px',
+                                marginTop: '12px',
+                                paddingTop: '10px',
+                                borderTop: '1px solid #E2E8F0',
+                                opacity: 0.72,
+                                transition: 'opacity 0.15s ease'
+                              }}
+                            >
+                              <span style={{ fontSize: '11px', color: '#94A3B8' }}>
+                                {m.timestamp || 'Just now'}
+                              </span>
+
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                {m.learnedStatus === true ? (
+                                  <span style={{ fontSize: '11px', color: '#0F766E', fontWeight: '600' }}>
+                                    ✓ Saved
+                                  </span>
+                                ) : m.learnedStatus === false ? (
+                                  <span style={{ fontSize: '11px', color: '#EF4444' }}>Flagged</span>
+                                ) : (
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                                    <button
+                                      type="button"
+                                      title="Helpful response"
+                                      onClick={() => handleFeedback(m.id, true, m.questionSource, m.text)}
+                                      style={feedbackBtnStyle}
+                                    >
+                                      👍
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Needs improvement"
+                                      onClick={() => handleFeedback(m.id, false, null, null)}
+                                      style={feedbackBtnStyle}
+                                    >
+                                      👎
+                                    </button>
+                                  </div>
+                                )}
+
+                                <button
+                                  type="button"
+                                  style={feedbackBtnStyle}
+                                  onClick={async () => {
+                                    try {
+                                      await navigator.clipboard.writeText(m.text);
+                                      playTactileClick();
+                                      showToast('Copied to clipboard', { type: 'success', icon: '📋' });
+                                    } catch {
+                                      showToast('Failed to copy', { type: 'warning' });
+                                    }
+                                  }}
+                                >
+                                  Copy
+                                </button>
+
+                                <button
+                                  type="button"
+                                  style={feedbackBtnStyle}
+                                  onClick={() => {
+                                    const printWindow = window.open('', '_blank');
+                                    if (!printWindow) return;
+                                    printWindow.document.write(`
+                                      <html>
+                                        <head>
+                                          <title>${m.questionSource || 'MOLQEN AI'}</title>
+                                          <style>
+                                            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 28px; color: #0f172a; line-height: 1.6; }
+                                            h1 { font-size: 20px; border-bottom: 2px solid #0D9488; padding-bottom: 8px; }
+                                            .meta { color: #64748b; font-size: 12px; margin-bottom: 16px; }
+                                          </style>
+                                        </head>
+                                        <body>
+                                          <h1>MOLQEN AI — Laboratory Note</h1>
+                                          <div class="meta">Workspace: ${currentLab?.name || 'Lab Core'} • Role: ${userRole} • ${new Date().toLocaleString()}</div>
+                                          <div>${m.text.replace(/\n/g, '<br/>')}</div>
+                                          <script>window.print();</script>
+                                        </body>
+                                      </html>
+                                    `);
+                                    printWindow.document.close();
+                                  }}
+                                >
+                                  Export PDF
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+            </div>
+
+            {/* Modern Auto-Expanding Bottom Composer */}
+            <div
               style={{
-                flex: 1,
-                padding: '9px 12px',
-                border: '1px solid #CBD5E1',
-                borderRadius: '8px',
-                fontSize: '12px',
-                outline: 'none',
-                boxSizing: 'border-box'
-              }}
-            />
-            <button
-              type="submit"
-              disabled={isTyping || !inputPrompt.trim() || cooldown > 0}
-              className="tactile-action-btn"
-              style={{
-                background: '#059669',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: '8px',
-                padding: '9px 16px',
-                fontSize: '12px',
-                fontWeight: '700',
-                cursor: isTyping || !inputPrompt.trim() || cooldown > 0 ? 'not-allowed' : 'pointer',
-                opacity: isTyping || !inputPrompt.trim() || cooldown > 0 ? 0.6 : 1
+                padding: isExpanded ? '14px 24px 18px 24px' : '12px 16px 14px 16px',
+                background: '#FFFFFF',
+                borderTop: '1px solid #F1F5F9',
+                flexShrink: 0
               }}
             >
-              Send
-            </button>
-          </form>
-        </div>
+              <form
+                onSubmit={(e) => {
+                  handleSend(e);
+                  if (textareaRef.current) {
+                    textareaRef.current.style.height = '48px';
+                  }
+                }}
+                className="molqen-composer-box"
+                style={{
+                  width: '100%',
+                  maxWidth: isExpanded ? '760px' : '100%',
+                  margin: '0 auto',
+                  background: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '16px',
+                  padding: '8px 10px 8px 14px',
+                  boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  gap: '10px',
+                  boxSizing: 'border-box',
+                  transition: 'border-color 0.15s ease, box-shadow 0.15s ease'
+                }}
+              >
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  placeholder={
+                    cooldown > 0
+                      ? `Wait ${cooldown}s...`
+                      : `Ask MOLQEN AI anything about your lab, protocols, or vendor emails...`
+                  }
+                  value={inputPrompt}
+                  onChange={handleTextareaChange}
+                  onKeyDown={handleComposerKeyDown}
+                  disabled={isTyping || cooldown > 0}
+                  style={{
+                    flex: 1,
+                    border: 'none',
+                    background: 'transparent',
+                    resize: 'none',
+                    minHeight: '32px',
+                    maxHeight: '144px',
+                    padding: '6px 0',
+                    fontSize: '14px',
+                    lineHeight: '1.5',
+                    color: '#0F172A',
+                    fontFamily: 'inherit',
+                    outline: 'none'
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={isTyping || !inputPrompt.trim() || cooldown > 0}
+                  style={{
+                    background: isTyping || !inputPrompt.trim() || cooldown > 0 ? '#E2E8F0' : '#0D9488',
+                    color: isTyping || !inputPrompt.trim() || cooldown > 0 ? '#94A3B8' : '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '11px',
+                    padding: '9px 16px',
+                    fontSize: '13px',
+                    fontWeight: '600',
+                    cursor: isTyping || !inputPrompt.trim() || cooldown > 0 ? 'not-allowed' : 'pointer',
+                    flexShrink: 0,
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  {isTyping ? '...' : 'Send'}
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <style>{`
+            .molqen-composer-box:focus-within {
+              border-color: #0D9488 !important;
+              box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12) !important;
+            }
+            .molqen-ai-card:hover .molqen-ai-actions {
+              opacity: 1 !important;
+            }
+            .molqen-suggestion-pill:hover {
+              background: #F0FDFA !important;
+              border-color: #99F6E4 !important;
+              color: #0F766E !important;
+            }
+            .molqen-ai-markdown p {
+              margin: 0 0 10px 0;
+            }
+            .molqen-ai-markdown p:last-child {
+              margin-bottom: 0;
+            }
+            .molqen-ai-markdown table {
+              width: 100%;
+              border-collapse: collapse;
+              margin: 12px 0;
+              font-size: 13px;
+            }
+            .molqen-ai-markdown th,
+            .molqen-ai-markdown td {
+              border: 1px solid #E2E8F0;
+              padding: 7px 10px;
+              text-align: left;
+            }
+            .molqen-ai-markdown th {
+              background: #F1F5F9;
+              font-weight: 600;
+            }
+            .molqen-ai-markdown pre,
+            .molqen-ai-markdown code {
+              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: 12.5px;
+              background: #F1F5F9;
+              border-radius: 6px;
+            }
+            .molqen-ai-markdown code {
+              padding: 2px 5px;
+            }
+            .molqen-ai-markdown pre {
+              padding: 12px;
+              overflow-x: auto;
+            }
+          `}</style>
+        </>
       )}
     </>
   );
 }
 
 // Reusable Styles
+const headerIconBtnStyle = {
+  background: '#F8FAFC',
+  border: '1px solid #E2E8F0',
+  borderRadius: '8px',
+  padding: '5px 10px',
+  height: '30px',
+  fontSize: '11.5px',
+  fontWeight: '600',
+  color: '#475569',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '4px'
+};
+
 const chipStyle = {
-  background: '#FFFFFF',
-  border: '1px solid #CBD5E1',
-  borderRadius: '14px',
-  padding: '4px 10px',
-  fontSize: '11px',
+  background: '#F8FAFC',
+  border: '1px solid #E2E8F0',
+  borderRadius: '999px',
+  padding: '8px 14px',
+  fontSize: '12.5px',
   color: '#334155',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
-  fontWeight: '500'
+  fontWeight: '600',
+  transition: 'all 0.15s ease'
 };
 
 const feedbackBtnStyle = {
-  background: '#F1F5F9',
+  background: '#FFFFFF',
   border: '1px solid #E2E8F0',
-  borderRadius: '6px',
-  padding: '3px 7px',
-  fontSize: '11px',
+  borderRadius: '7px',
+  padding: '3px 9px',
+  fontSize: '11.5px',
   fontWeight: '600',
-  color: '#334155',
+  color: '#475569',
   cursor: 'pointer',
-  display: 'flex',
+  display: 'inline-flex',
   alignItems: 'center',
-  gap: '3px'
+  gap: '4px'
 };
