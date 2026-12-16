@@ -266,85 +266,14 @@ function buildGeminiContents(prompt, history) {
   ];
 }
 
-const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-const EXCLUDED_MODEL_RE = /(tts|audio|image|imagen|veo|embedding|aqa|bisect|robotics)/i;
-
-function isExcludedModel(nameOrDisplay) {
-  return EXCLUDED_MODEL_RE.test(String(nameOrDisplay || ''));
-}
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 function normalizeModelId(rawModel) {
   const cleaned = String(rawModel || '').trim().replace(/^models\//i, '');
-  if (!/^gemini-[\w.-]+$/i.test(cleaned) || isExcludedModel(cleaned)) {
-    return 'gemini-2.5-flash';
+  if (!/^gemini-[\w.-]+$/i.test(cleaned) || /(tts|audio|image|imagen|veo|embedding|aqa|bisect|robotics)/i.test(cleaned)) {
+    return DEFAULT_GEMINI_MODEL;
   }
   return cleaned;
-}
-
-function buildModelCandidates(requestedModel) {
-  const primary = normalizeModelId(requestedModel);
-  const seen = new Set([primary]);
-  const list = [primary];
-  for (const candidate of FALLBACK_GEMINI_MODELS) {
-    if (!seen.has(candidate) && !isExcludedModel(candidate)) {
-      seen.add(candidate);
-      list.push(candidate);
-    }
-  }
-  return list;
-}
-
-function isRetryableModelError(status, errorMsg) {
-  if (status === 404) return true;
-  if (status === 400) {
-    return /modalit|response|not supported|unsupported|text|generateContent|model|tts|audio/i.test(
-      String(errorMsg || '')
-    );
-  }
-  return false;
-}
-
-async function discoverGeneralTextModels({ apiKey = '', bearerToken = '' }) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models${apiKey ? `?key=${encodeURIComponent(apiKey)}` : ''}`;
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {})
-      },
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-    if (!res.ok) return [];
-    const data = await res.json();
-    const capable = (Array.isArray(data?.models) ? data.models : []).filter(
-      (m) =>
-        typeof m?.name === 'string' &&
-        Array.isArray(m?.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent') &&
-        /^models\/gemini-/i.test(m.name) &&
-        !isExcludedModel(m.name) &&
-        !isExcludedModel(m.displayName)
-    );
-
-    const ids = capable.map((m) => String(m.name).replace(/^models\//i, ''));
-    const prioritized = [];
-    for (const pref of FALLBACK_GEMINI_MODELS) {
-      const exactOrPrefix = ids.filter((id) => id === pref || id.startsWith(`${pref}-`));
-      for (const match of exactOrPrefix) {
-        if (!prioritized.includes(match)) prioritized.push(match);
-      }
-    }
-    for (const id of ids) {
-      if (!prioritized.includes(id)) prioritized.push(id);
-    }
-    return prioritized.slice(0, 6);
-  } catch {
-    clearTimeout(timeoutId);
-    return [];
-  }
 }
 
 async function callGeminiDirectWithFallback({
@@ -353,69 +282,46 @@ async function callGeminiDirectWithFallback({
   apiKey = '',
   bearerToken = ''
 }) {
-  const candidates = buildModelCandidates(requestedModel);
-  let lastStatus = 0;
-  let lastErrorMsg = '';
-  let lastModel = candidates[0];
+  const cleanModel = normalizeModelId(requestedModel);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const querySuffix = apiKey ? `?key=${encodeURIComponent(apiKey)}` : '';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent${querySuffix}`;
 
-  const postCandidate = async (candidateModel) => {
-    const cleanModel = normalizeModelId(candidateModel);
-    lastModel = cleanModel;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 16000);
-    const querySuffix = apiKey ? `?key=${encodeURIComponent(apiKey)}` : '';
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent${querySuffix}`;
-
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {})
-        },
-        signal: controller.signal,
-        body: JSON.stringify(payload)
-      });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const data = await res.json();
-        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (answerText) {
-          return { ok: true, answerText, modelUsed: cleanModel };
-        }
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {})
+      },
+      signal: controller.signal,
+      body: JSON.stringify(payload)
+    });
+    clearTimeout(timeoutId);
+    if (res.ok) {
+      const data = await res.json();
+      const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (answerText) {
+        return { ok: true, answerText, modelUsed: cleanModel };
       }
-      const errData = await res.json().catch(() => ({}));
-      lastStatus = res.status;
-      lastErrorMsg = errData?.error?.message || `HTTP_${res.status}`;
-      return { ok: false, status: res.status, errorMsg: lastErrorMsg };
-    } catch (err) {
-      clearTimeout(timeoutId);
-      lastStatus = 0;
-      lastErrorMsg = err.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
-      return { ok: false, status: 0, errorMsg: lastErrorMsg, networkError: true };
     }
-  };
-
-  for (const candidate of candidates) {
-    const attempt = await postCandidate(candidate);
-    if (attempt.ok) return attempt;
-    if (!isRetryableModelError(attempt.status, attempt.errorMsg)) {
-      return { ok: false, status: lastStatus, errorMsg: lastErrorMsg, modelUsed: lastModel };
-    }
+    const errData = await res.json().catch(() => ({}));
+    return {
+      ok: false,
+      status: res.status,
+      errorMsg: errData?.error?.message || `HTTP_${res.status}`,
+      modelUsed: cleanModel
+    };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    return {
+      ok: false,
+      status: 0,
+      errorMsg: err.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      modelUsed: cleanModel
+    };
   }
-
-  // Discover live general-purpose text models (excluding TTS/audio/image/embedding/robotics)
-  const discoveredModels = await discoverGeneralTextModels({ apiKey, bearerToken });
-  for (const discovered of discoveredModels) {
-    if (candidates.includes(discovered)) continue;
-    const attempt = await postCandidate(discovered);
-    if (attempt.ok) return attempt;
-    if (!isRetryableModelError(attempt.status, attempt.errorMsg)) {
-      return { ok: false, status: lastStatus, errorMsg: lastErrorMsg, modelUsed: lastModel };
-    }
-  }
-
-  return { ok: false, status: lastStatus, errorMsg: lastErrorMsg, modelUsed: lastModel };
 }
 
 /**
