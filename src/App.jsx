@@ -269,6 +269,7 @@ export default function App() {
   const [copiedInviteCode, setCopiedInviteCode] = useState(false);
   const [isBenchLocked, setIsBenchLocked] = useState(false);
   const [benchLockReason, setBenchLockReason] = useState('idle');
+  const [idleSecondsLeft, setIdleSecondsLeft] = useState(BENCH_LOCK_TIMEOUT_MINUTES * 60);
 
   const activeBenchPinHash =
     userProfile?.benchPinHash || (user?.uid ? getLocalBenchPinHash(user.uid) : '');
@@ -532,7 +533,7 @@ export default function App() {
     return () => unsubProfile();
   }, [user?.uid]);
 
-  // 1c. Enforce 5-minute inactivity screensaver timeout
+  // 1c. Enforce 5-minute inactivity screensaver timeout with live wall-clock countdown
   useEffect(() => {
     if (
       !user?.uid ||
@@ -545,43 +546,52 @@ export default function App() {
     }
 
     let lastActivityAt = Date.now();
-    let idleTimerId = null;
+    let lockDeadlineAt = lastActivityAt + BENCH_LOCK_TIMEOUT_MS;
 
-    const scheduleIdleLock = () => {
-      if (idleTimerId) clearTimeout(idleTimerId);
-      idleTimerId = setTimeout(() => {
-        setBenchLockReason('idle');
-        setIsBenchLocked(true);
-        setSessionBenchLocked(user.uid, true, 'idle');
-      }, BENCH_LOCK_TIMEOUT_MS);
+    const triggerIdleLock = () => {
+      setBenchLockReason('idle');
+      setIsBenchLocked(true);
+      setSessionBenchLocked(user.uid, true, 'idle');
     };
+
+    const tickIdleCountdown = () => {
+      const remainingMs = lockDeadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        setIdleSecondsLeft(0);
+        triggerIdleLock();
+        return;
+      }
+      setIdleSecondsLeft(Math.ceil(remainingMs / 1000));
+    };
+
+    const countdownInterval = setInterval(tickIdleCountdown, 1000);
+    const initialTimer = setTimeout(tickIdleCountdown, 0);
 
     const handleUserActivity = () => {
       const nowMs = Date.now();
       if (nowMs - lastActivityAt < 1000) return;
       lastActivityAt = nowMs;
-      scheduleIdleLock();
+      lockDeadlineAt = nowMs + BENCH_LOCK_TIMEOUT_MS;
+      setIdleSecondsLeft(BENCH_LOCK_TIMEOUT_MINUTES * 60);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        if (Date.now() - lastActivityAt >= BENCH_LOCK_TIMEOUT_MS) {
-          setBenchLockReason('idle');
-          setIsBenchLocked(true);
-          setSessionBenchLocked(user.uid, true, 'idle');
+        if (Date.now() >= lockDeadlineAt) {
+          triggerIdleLock();
         } else {
-          scheduleIdleLock();
+          tickIdleCountdown();
         }
       }
     };
 
-    scheduleIdleLock();
     const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
     events.forEach((evt) => window.addEventListener(evt, handleUserActivity, { passive: true }));
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      if (idleTimerId) clearTimeout(idleTimerId);
+      clearInterval(countdownInterval);
+      clearTimeout(initialTimer);
       events.forEach((evt) => window.removeEventListener(evt, handleUserActivity));
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
@@ -1880,7 +1890,7 @@ export default function App() {
               className="tactile-pill-btn"
               title={
                 activeBenchPinHash
-                  ? 'Lock Screen immediately (also auto-locks after 5 min idle)'
+                  ? `Lock Screen immediately (auto-locks in ${Math.floor(idleSecondsLeft / 60)}:${String(idleSecondsLeft % 60).padStart(2, '0')})`
                   : 'Open Lock Screen & set your 6-digit Bench Key'
               }
               style={{
@@ -1899,6 +1909,20 @@ export default function App() {
               }}
             >
               <span>🔒 Lock Screen</span>
+              {activeBenchPinHash && (
+                <span
+                  style={{
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontSize: '10px',
+                    padding: '1px 6px',
+                    borderRadius: '999px',
+                    background: '#CCFBF1',
+                    color: '#0F766E'
+                  }}
+                >
+                  {Math.floor(idleSecondsLeft / 60)}:{String(idleSecondsLeft % 60).padStart(2, '0')}
+                </span>
+              )}
             </button>
 
             <div style={{ position: 'relative' }}>

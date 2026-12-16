@@ -27,6 +27,7 @@ export default function BenchLockScreen({
   const [verifying, setVerifying] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [lockedStartedAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => new Date());
 
   const boxRefs = useRef([]);
@@ -195,8 +196,15 @@ export default function BenchLockScreen({
     setPin((prev) => prev.slice(0, -1));
   };
 
-  const formattedTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const formattedTime = now.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
   const formattedDate = now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+  const elapsedSec = Math.max(0, Math.floor((now.getTime() - lockedStartedAt) / 1000));
+  const elapsedMM = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+  const elapsedSS = String(elapsedSec % 60).padStart(2, '0');
   const researcherName =
     userProfile?.benchName ||
     userProfile?.fullLegalName ||
@@ -301,6 +309,28 @@ export default function BenchLockScreen({
         <div style={{ fontSize: '13.5px', color: '#64748B', marginTop: '6px', fontWeight: '500' }}>
           {formattedDate} • {currentLab?.name || 'MOLQEN OS Workbench'}
         </div>
+        {!isSetupMode && (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              marginTop: '8px',
+              padding: '3px 10px',
+              borderRadius: '999px',
+              background: '#FFFFFF',
+              border: '1px solid #E2E8F0',
+              fontSize: '11.5px',
+              color: '#0F766E',
+              fontWeight: '600',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              fontVariantNumeric: 'tabular-nums'
+            }}
+          >
+            <span>⏱</span>
+            <span>Locked {elapsedMM}:{elapsedSS}</span>
+          </div>
+        )}
       </div>
 
       {/* Central Clinical Light Card */}
