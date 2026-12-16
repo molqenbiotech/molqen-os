@@ -510,7 +510,7 @@ export async function executeAiQuery({
       }
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 18000);
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
 
       const res = await fetch(activeProxyUrl, {
         method: 'POST',

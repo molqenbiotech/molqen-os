@@ -213,11 +213,16 @@ function buildGeminiRequestBody(body) {
   };
 }
 
-const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-const EXCLUDED_MODEL_RE = /(tts|audio|image|imagen|veo|embedding|aqa|bisect|robotics)/i;
+const PREFERRED_MODEL_ORDER = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'];
+const EXCLUDED_MODEL_RE = /(tts|audio|image|imagen|veo|embedding|aqa|bisect|robotics|thinking|exp)/i;
+const CORE_EXCLUDED_RE = /(tts|audio|image|imagen|veo|embedding|aqa|bisect|robotics)/i;
 
-function isExcludedModel(nameOrDisplay) {
-  return EXCLUDED_MODEL_RE.test(String(nameOrDisplay || ''));
+// Cached verified text model across requests inside the Worker isolate
+let cachedModel = null;
+
+function isExcludedModel(nameOrDisplay, strict = true) {
+  const re = strict ? EXCLUDED_MODEL_RE : CORE_EXCLUDED_RE;
+  return re.test(String(nameOrDisplay || ''));
 }
 
 function normalizeModelId(rawModel) {
@@ -228,111 +233,101 @@ function normalizeModelId(rawModel) {
   return cleaned;
 }
 
-function buildModelCandidates(requestedModel) {
-  const primary = normalizeModelId(requestedModel);
-  const seen = new Set([primary]);
-  const candidates = [primary];
-  for (const fallback of FALLBACK_GEMINI_MODELS) {
-    if (!seen.has(fallback) && !isExcludedModel(fallback)) {
-      seen.add(fallback);
-      candidates.push(fallback);
-    }
+async function resolveVerifiedTextModel(apiKey, requestedModel) {
+  if (cachedModel) {
+    return cachedModel;
   }
-  return candidates;
-}
 
-function isRetryableModelError(status, details) {
-  if (status === 404) return true;
-  if (status === 400) {
-    return /modalit|response|not supported|unsupported|text|generateContent|model|tts|audio/i.test(
-      String(details || '')
-    );
-  }
-  return false;
-}
-
-async function discoverGeneralTextModels(apiKey) {
   try {
     const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(modelsUrl, { method: 'GET' });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const capable = (Array.isArray(data?.models) ? data.models : []).filter(
-      (m) =>
-        typeof m?.name === 'string' &&
-        Array.isArray(m?.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent') &&
-        /^models\/gemini-/i.test(m.name) &&
-        !isExcludedModel(m.name) &&
-        !isExcludedModel(m.displayName)
-    );
+    const res = await fetch(modelsUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(8000)
+    });
 
-    const ids = capable.map((m) => String(m.name).replace(/^models\//i, ''));
-    const prioritized = [];
-    for (const pref of FALLBACK_GEMINI_MODELS) {
-      const exactOrPrefix = ids.filter((id) => id === pref || id.startsWith(`${pref}-`));
-      for (const match of exactOrPrefix) {
-        if (!prioritized.includes(match)) prioritized.push(match);
+    if (res.ok) {
+      const data = await res.json();
+      const allModels = Array.isArray(data?.models) ? data.models : [];
+      const generateCapable = allModels.filter(
+        (m) =>
+          typeof m?.name === 'string' &&
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          /^models\/gemini-/i.test(m.name)
+      );
+
+      let cleanPool = generateCapable.filter(
+        (m) => !isExcludedModel(m.name, true) && !isExcludedModel(m.displayName, true)
+      );
+
+      // If strict filtering excludes everything (e.g., preview-only project), fall back to core safety exclusions
+      if (cleanPool.length === 0) {
+        cleanPool = generateCapable.filter(
+          (m) => !isExcludedModel(m.name, false) && !isExcludedModel(m.displayName, false)
+        );
+      }
+
+      const ids = cleanPool.map((m) => String(m.name).replace(/^models\//i, ''));
+
+      for (const pref of PREFERRED_MODEL_ORDER) {
+        const match = ids.find((id) => id === pref) || ids.find((id) => id.startsWith(`${pref}-`));
+        if (match) {
+          cachedModel = match;
+          return cachedModel;
+        }
+      }
+
+      const firstFlash = ids.find((id) => /flash/i.test(id)) || ids[0];
+      if (firstFlash) {
+        cachedModel = firstFlash;
+        return cachedModel;
       }
     }
-    for (const id of ids) {
-      if (!prioritized.includes(id)) prioritized.push(id);
-    }
-    return prioritized.slice(0, 6);
   } catch {
-    return [];
+    // Fall back to normalized requested/default model below
   }
+
+  const fallback = normalizeModelId(requestedModel);
+  return fallback;
 }
 
 async function callGeminiWithFallback(apiKey, requestedModel, geminiPayload) {
-  const candidates = buildModelCandidates(requestedModel);
-  let lastRes = null;
-  let lastDetails = '';
-  let lastModel = candidates[0];
+  const selectedModel = await resolveVerifiedTextModel(apiKey, requestedModel);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const tryModel = async (candidateModel) => {
-    const cleanModel = normalizeModelId(candidateModel);
-    lastModel = cleanModel;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  try {
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify(geminiPayload)
     });
+
     if (res.ok) {
       const data = await res.json();
-      return { ok: true, data, modelUsed: cleanModel };
+      return { ok: true, data, modelUsed: selectedModel };
     }
-    lastRes = res;
-    lastDetails = await res.text().catch(() => '');
-    return { ok: false, status: res.status, details: lastDetails };
-  };
 
-  for (const candidate of candidates) {
-    const attempt = await tryModel(candidate);
-    if (attempt.ok) return attempt;
-    if (!isRetryableModelError(attempt.status, attempt.details)) {
-      return { ok: false, status: lastRes?.status || 502, details: lastDetails, modelUsed: lastModel };
+    const details = await res.text().catch(() => '');
+    if (res.status === 404 || res.status === 400) {
+      cachedModel = null;
     }
+
+    return {
+      ok: false,
+      status: res.status,
+      details,
+      modelUsed: selectedModel
+    };
+  } catch (err) {
+    const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: isTimeout ? 504 : 502,
+      details: err?.message || 'Upstream Gemini request failed',
+      modelUsed: selectedModel
+    };
   }
-
-  // Query live models list excluding TTS/audio/image/embedding/robotics models
-  const discoveredModels = await discoverGeneralTextModels(apiKey);
-  for (const discovered of discoveredModels) {
-    if (candidates.includes(discovered)) continue;
-    const attempt = await tryModel(discovered);
-    if (attempt.ok) return attempt;
-    if (!isRetryableModelError(attempt.status, attempt.details)) {
-      return { ok: false, status: lastRes?.status || 502, details: lastDetails, modelUsed: lastModel };
-    }
-  }
-
-  return {
-    ok: false,
-    status: lastRes?.status || 404,
-    details: lastDetails,
-    modelUsed: lastModel
-  };
 }
 
 export default {
