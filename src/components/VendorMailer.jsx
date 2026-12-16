@@ -91,7 +91,24 @@ function buildDeterministicVendorEmail({
   const targetLab = labName || 'Research Laboratory';
   const targetInst = institution ? `, ${institution}` : '';
   const greetingName = vendorContact || vendorName || 'Sales & Procurement Team';
-  const itemLabel = reagentName || 'Laboratory Reagents & Consumables';
+  const notesCleaned = (roughNotes || '')
+    .trim()
+    .replace(/\bnedd\b/gi, 'need')
+    .replace(/\bfomal\b/gi, 'formal')
+    .replace(/\bpcr\b/gi, 'PCR')
+    .replace(/\bqpcr\b/gi, 'qPCR')
+    .replace(/\bml\b/gi, 'mL')
+    .replace(/\bul\b/gi, 'µL');
+
+  const inferredItemFromNotes = !reagentName && notesCleaned
+    ? notesCleaned
+        .replace(/^(we|i)?\s*(need|require|want|request|order|buy)\s+/i, '')
+        .replace(/\b(in|within)\s+\d+\s*(-|\s+to\s+|\s+)?\d*\s*days?\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+
+  const itemLabel = reagentName || inferredItemFromNotes || 'Laboratory Reagents & Consumables';
   const qtyLabel = quantity || 'As specified below';
   const isUrgent = urgency === 'Urgent / Cold-Chain Priority';
 
@@ -101,11 +118,14 @@ function buildDeterministicVendorEmail({
 
   const subject = `${subjectPrefix}: ${itemLabel} (${qtyLabel}) — ${targetLab}`;
 
-  const notesCleaned = (roughNotes || '').trim();
   const formattedNotes = notesCleaned
-    ? `\nAdditional Lab Specifications:\n${notesCleaned
+    ? `\nDelivery & Technical Notes:\n${notesCleaned
         .split(/\n+/)
-        .map((line) => `• ${line.trim()}`)
+        .map((line) => {
+          const cleanLine = line.trim();
+          const capitalized = cleanLine.charAt(0).toUpperCase() + cleanLine.slice(1);
+          return `• Requested specification: ${capitalized.replace(/^(we\s+)?(need|require)\s+/i, '')}`;
+        })
         .join('\n')}\n`
     : '';
 
@@ -489,7 +509,7 @@ export default function VendorMailer({
       ccRoleHint: ccHint
     });
 
-    if (!isProxyConfigured()) {
+    if (!isProxyConfigured(user?.uid)) {
       setSubject(deterministicDraft.subject);
       setBody(deterministicDraft.body);
       setStatusBanner({
