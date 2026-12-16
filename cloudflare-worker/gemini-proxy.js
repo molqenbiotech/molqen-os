@@ -1,172 +1,340 @@
 /**
- * Cloudflare Worker: MOLQEN OS Secure AI Proxy
- * Validates CORS, verifies authenticated Firebase Bearer tokens,
- * and securely forwards prompt payloads to Google Gemini API using env.GEMINI_API_KEY.
+ * Cloudflare Worker: MOLQEN OS Production AI Proxy
+ *
+ * Security & Features:
+ *  - Strict CORS preflight & origin allowlist (molqenbiotech.github.io, molqen.eu.org, localhost:5173/4173)
+ *  - Full Firebase ID Token (RS256) signature & claims verification against Google's public JWK endpoint
+ *    for Firebase project `molqen-33dc9` via Web Crypto (`crypto.subtle`)
+ *  - Supports multi-turn `history`, `prompt`, `systemInstruction`, `telemetry`, or raw Gemini `contents`
+ *  - Forwards securely to Gemini API using `env.GEMINI_API_KEY`
  *
  * Deploy with Wrangler:
  *   npx wrangler secret put GEMINI_API_KEY
  *   npx wrangler deploy cloudflare-worker/gemini-proxy.js --name gemini-proxy
  */
 
-const ALLOWED_ORIGINS = [
+const FIREBASE_PROJECT_ID = 'molqen-33dc9';
+const FIREBASE_ISSUER = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+const FIREBASE_JWK_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+const ALLOWED_ORIGINS = new Set([
   'https://molqenbiotech.github.io',
   'https://molqen.eu.org',
   'http://localhost:5173',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173'
-];
+  'http://localhost:4173'
+]);
+
+// In-memory JWK cache within the Cloudflare Worker isolate
+let cachedJwkKeys = null;
+let cachedJwkExpiresAt = 0;
 
 function getCorsHeaders(requestOrigin) {
-  const origin = ALLOWED_ORIGINS.includes(requestOrigin) ? requestOrigin : ALLOWED_ORIGINS[0];
+  const allowedOrigin = ALLOWED_ORIGINS.has(requestOrigin) ? requestOrigin : '';
   return {
-    'Access-Control-Allow-Origin': origin,
+    ...(allowedOrigin ? { 'Access-Control-Allow-Origin': allowedOrigin } : {}),
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin'
+    Vary: 'Origin'
+  };
+}
+
+function jsonResponse(payload, status, corsHeaders) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...corsHeaders,
+      'Content-Type': 'application/json'
+    }
+  });
+}
+
+function base64UrlToUint8Array(base64Url) {
+  const padded = base64Url.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((base64Url.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function decodeJwtPart(base64Url) {
+  const bytes = base64UrlToUint8Array(base64Url);
+  const jsonStr = new TextDecoder().decode(bytes);
+  return JSON.parse(jsonStr);
+}
+
+async function fetchFirebasePublicJwks(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedJwkKeys && now < cachedJwkExpiresAt) {
+    return cachedJwkKeys;
+  }
+
+  const res = await fetch(FIREBASE_JWK_URL, {
+    cf: { cacheTtl: 3600, cacheEverything: true }
+  });
+
+  if (!res.ok) {
+    throw new Error(`Unable to fetch Firebase public JWK keys (HTTP ${res.status})`);
+  }
+
+  const data = await res.json();
+  if (!Array.isArray(data?.keys) || data.keys.length === 0) {
+    throw new Error('Firebase public JWK response contained no signing keys');
+  }
+
+  const cacheControl = res.headers.get('Cache-Control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeMs = maxAgeMatch ? Math.min(Number(maxAgeMatch[1]) * 1000, 3600 * 1000) : 1800 * 1000;
+
+  cachedJwkKeys = data.keys;
+  cachedJwkExpiresAt = now + maxAgeMs;
+  return cachedJwkKeys;
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) {
+    throw new Error('Invalid JWT format');
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeJwtPart(headerB64);
+  const payload = decodeJwtPart(payloadB64);
+
+  if (header?.alg !== 'RS256' || !header?.kid) {
+    throw new Error('Unsupported JWT algorithm or missing key ID');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload?.iss !== FIREBASE_ISSUER) {
+    throw new Error('Invalid token issuer');
+  }
+  if (payload?.aud !== FIREBASE_PROJECT_ID) {
+    throw new Error('Invalid token audience');
+  }
+  if (typeof payload?.sub !== 'string' || payload.sub.trim() === '') {
+    throw new Error('Missing subject (uid) in token');
+  }
+  if (typeof payload?.exp !== 'number' || payload.exp <= nowSec - 30) {
+    throw new Error('Firebase ID token expired');
+  }
+  if (typeof payload?.iat !== 'number' || payload.iat > nowSec + 60) {
+    throw new Error('Token issued-at timestamp is invalid');
+  }
+
+  let keys = await fetchFirebasePublicJwks(false);
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    // Key may have rotated; refresh JWK cache once
+    keys = await fetchFirebasePublicJwks(true);
+    jwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!jwk) {
+    throw new Error('Matching Firebase signing key not found');
+  }
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+
+  const signedBytes = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const signatureBytes = base64UrlToUint8Array(signatureB64);
+  const isValidSignature = await crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    signatureBytes,
+    signedBytes
+  );
+
+  if (!isValidSignature) {
+    throw new Error('Invalid Firebase ID token signature');
+  }
+
+  return payload;
+}
+
+function buildGeminiRequestBody(body) {
+  const {
+    prompt,
+    history = [],
+    contents: rawContents,
+    systemInstruction,
+    telemetry,
+    labName,
+    role
+  } = body || {};
+
+  // Allow caller-supplied raw Gemini contents OR build from history + prompt
+  let contents = [];
+  if (Array.isArray(rawContents) && rawContents.length > 0) {
+    contents = rawContents;
+  } else {
+    const formattedHistory = Array.isArray(history)
+      ? history
+          .filter((m) => m && m.text && m.id !== 'welcome-init')
+          .slice(-10)
+          .map((m) => ({
+            role: m.sender === 'user' ? 'user' : 'model',
+            parts: [{ text: String(m.text) }]
+          }))
+      : [];
+
+    contents = [
+      ...formattedHistory,
+      { role: 'user', parts: [{ text: String(prompt || '') }] }
+    ];
+  }
+
+  const hasTelemetry = telemetry && typeof telemetry === 'object' && Object.keys(telemetry).length > 0;
+  const baseSystemText =
+    typeof systemInstruction === 'string' && systemInstruction.trim()
+      ? systemInstruction.trim()
+      : 'You are MOLQEN AI, an in-silico biotechnology laboratory assistant.';
+  const enrichedSystemText = hasTelemetry
+    ? `${baseSystemText}\n\n[Lab Context: ${labName || 'MOLQEN Lab'} | Role: ${role || 'researcher'} | Telemetry: ${JSON.stringify(telemetry)}]`
+    : baseSystemText;
+
+  return {
+    systemInstruction: {
+      parts: [{ text: enrichedSystemText }]
+    },
+    contents,
+    generationConfig: {
+      temperature: 0.4,
+      maxOutputTokens: 2048
+    }
   };
 }
 
 export default {
   async fetch(request, env) {
-    const origin = request.headers.get('Origin') || '';
-    const corsHeaders = getCorsHeaders(origin);
+    const requestOrigin = request.headers.get('Origin') || '';
+    const corsHeaders = getCorsHeaders(requestOrigin);
 
     // 1. Handle CORS Preflight
     if (request.method === 'OPTIONS') {
+      if (requestOrigin && !ALLOWED_ORIGINS.has(requestOrigin)) {
+        return new Response(null, { status: 403 });
+      }
       return new Response(null, {
         status: 204,
         headers: corsHeaders
       });
     }
 
+    // Reject unknown browser origins explicitly while still returning clean status
+    if (requestOrigin && !ALLOWED_ORIGINS.has(requestOrigin)) {
+      return jsonResponse({ error: 'Forbidden: Origin not allowed by CORS policy' }, 403, corsHeaders);
+    }
+
     // Only allow POST
     if (request.method !== 'POST') {
-      return new Response(JSON.stringify({ error: 'Method not allowed' }), {
-        status: 405,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      });
+      return jsonResponse({ error: 'Method not allowed. Use POST.' }, 405, corsHeaders);
     }
 
     try {
-      // 2. Validate Firebase Bearer Token
+      // 2. Verify Firebase ID Token (molqen-33dc9)
       const authHeader = request.headers.get('Authorization') || '';
       if (!authHeader.startsWith('Bearer ')) {
-        return new Response(
-          JSON.stringify({
-            error: 'Unauthorized: Missing or malformed Firebase Authorization Bearer token'
-          }),
-          {
-            status: 401,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-          }
+        return jsonResponse(
+          { error: 'Unauthorized: Missing Authorization Bearer Firebase ID token' },
+          401,
+          corsHeaders
         );
       }
 
-      const idToken = authHeader.replace('Bearer ', '').trim();
-      if (!idToken || idToken.split('.').length !== 3) {
-        return new Response(
-          JSON.stringify({ error: 'Unauthorized: Invalid JWT token format' }),
-          {
-            status: 401,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-          }
+      const idToken = authHeader.slice('Bearer '.length).trim();
+      try {
+        await verifyFirebaseIdToken(idToken);
+      } catch (authErr) {
+        return jsonResponse(
+          { error: `Unauthorized: ${authErr?.message || 'Invalid Firebase ID token'}` },
+          401,
+          corsHeaders
         );
       }
 
-      // 3. Verify Gemini API Key configuration
-      const apiKey = env.GEMINI_API_KEY;
+      // 3. Ensure GEMINI_API_KEY secret is configured
+      const apiKey = env?.GEMINI_API_KEY;
       if (!apiKey) {
-        return new Response(
-          JSON.stringify({ error: 'Server misconfiguration: GEMINI_API_KEY secret not set on worker' }),
-          {
-            status: 500,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-          }
+        return jsonResponse(
+          { error: 'Server misconfiguration: GEMINI_API_KEY secret is not configured on this worker.' },
+          500,
+          corsHeaders
         );
       }
 
-      // 4. Parse incoming client request payload
-      const body = await request.json();
-      const {
-        prompt,
-        systemInstruction = 'You are MOLQEN AI, an in-silico biotechnology laboratory assistant.',
-        model = 'gemini-2.5-flash',
-        telemetry = {}
-      } = body;
+      // 4. Parse incoming client request body
+      let body = null;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: 'Bad Request: Invalid JSON body' }, 400, corsHeaders);
+      }
 
-      if (!prompt || typeof prompt !== 'string') {
-        return new Response(
-          JSON.stringify({ error: 'Bad Request: "prompt" string is required' }),
-          {
-            status: 400,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-          }
+      const hasPrompt = typeof body?.prompt === 'string' && body.prompt.trim().length > 0;
+      const hasRawContents = Array.isArray(body?.contents) && body.contents.length > 0;
+      if (!hasPrompt && !hasRawContents) {
+        return jsonResponse(
+          { error: 'Bad Request: Either "prompt" string or "contents" array is required' },
+          400,
+          corsHeaders
         );
       }
 
-      // 5. Forward to Google Gemini API
-      const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
+      // Allowlist Gemini model selection, defaulting cleanly to gemini-2.5-flash
+      const requestedModel = typeof body?.model === 'string' ? body.model.trim() : '';
+      const safeModel = /^gemini-[\w.-]+$/i.test(requestedModel) ? requestedModel : 'gemini-2.5-flash';
 
-      const geminiPayload = {
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `${systemInstruction}\n\n[Active Lab Telemetry: ${JSON.stringify(telemetry)}]\n\nUser Question: ${prompt}`
-              }
-            ]
-          }
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 1500
-        }
-      };
+      // 5. Forward to Google Gemini REST API
+      const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const geminiPayload = buildGeminiRequestBody(body);
 
       const geminiRes = await fetch(geminiEndpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(geminiPayload)
       });
 
       if (!geminiRes.ok) {
-        const errorText = await geminiRes.text();
-        return new Response(
-          JSON.stringify({ error: 'Gemini upstream error', details: errorText }),
+        const errorDetails = await geminiRes.text().catch(() => '');
+        return jsonResponse(
           {
-            status: geminiRes.status,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-          }
+            error: `Gemini upstream error (HTTP ${geminiRes.status})`,
+            details: errorDetails
+          },
+          geminiRes.status,
+          corsHeaders
         );
       }
 
       const geminiData = await geminiRes.json();
-      const answer = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const answer = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
 
-      return new Response(
-        JSON.stringify({
-          answer,
-          model,
-          timestamp: new Date().toISOString()
-        }),
+      return jsonResponse(
         {
-          status: 200,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
+          answer,
+          text: answer,
+          candidates: geminiData?.candidates || [],
+          model: safeModel,
+          timestamp: new Date().toISOString()
+        },
+        200,
+        corsHeaders
       );
     } catch (err) {
-      return new Response(
-        JSON.stringify({ error: 'Internal Server Error', message: err.message }),
-        {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
+      return jsonResponse(
+        { error: 'Internal Server Error', message: err?.message || 'Unexpected worker failure' },
+        500,
+        corsHeaders
       );
     }
   }
 };
-
