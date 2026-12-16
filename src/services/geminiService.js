@@ -1,38 +1,93 @@
 /**
- * MOLQEN OS — AI Execution Client
- * Supports:
- * 1. Backend Proxy Endpoint (VITE_GEMINI_PROXY_URL / VITE_AI_PROXY_URL or user-saved proxy URL)
- * 2. User-Connected Gemini API Key stored only in the user's browser localStorage
- *    (Zero raw Gemini API keys are compiled into static GitHub Pages bundles)
+ * MOLQEN OS — Hybrid AI Engine
+ * Priority Routing Chain:
+ *   1. User's Connected Google OAuth Token (`molqen_google_ai_token`)
+ *   2. User's Custom Local Gemini API Key (`molqen_user_gemini_key`)
+ *   3. Central MOLQEN Proxy (`VITE_GEMINI_PROXY_URL` / `VITE_AI_PROXY_URL`)
+ *   4. Offline In-Silico Fallback (handled cleanly by caller when isLive === false)
  */
 
+import { initializeApp, getApps } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  reauthenticateWithPopup
+} from 'firebase/auth';
+import { auth } from '../firebase';
+
+const GOOGLE_AI_TOKEN_KEY = 'molqen_google_ai_token';
 const USER_KEY_PREFIX = 'molqen_user_gemini_key';
 const USER_PROXY_PREFIX = 'molqen_user_proxy_url';
+const OAUTH_TTL_MS = 50 * 60 * 1000; // 50 minutes
 
-function safeGetStorage(key) {
+function safeRead(storage, key) {
   try {
-    return localStorage.getItem(key) || '';
+    return storage.getItem(key) || '';
   } catch {
     return '';
   }
 }
 
-function safeSetStorage(key, val) {
+function safeWrite(storage, key, val) {
   try {
-    if (val) localStorage.setItem(key, val);
-    else localStorage.removeItem(key);
+    if (val) storage.setItem(key, val);
+    else storage.removeItem(key);
   } catch {
     // ignore storage errors
   }
 }
 
+function readGoogleTokenPayload(uid) {
+  const keys = uid ? [`${GOOGLE_AI_TOKEN_KEY}_${uid}`, GOOGLE_AI_TOKEN_KEY] : [GOOGLE_AI_TOKEN_KEY];
+  for (const k of keys) {
+    const raw =
+      (typeof sessionStorage !== 'undefined' && safeRead(sessionStorage, k)) ||
+      (typeof localStorage !== 'undefined' && safeRead(localStorage, k));
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.accessToken && (!parsed.expiresAt || Date.now() < parsed.expiresAt)) {
+        return parsed;
+      }
+      // Expired: purge cleanly
+      if (typeof sessionStorage !== 'undefined') safeWrite(sessionStorage, k, '');
+      if (typeof localStorage !== 'undefined') safeWrite(localStorage, k, '');
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+  return null;
+}
+
+export function clearUserGoogleAiToken(uid) {
+  const keys = uid ? [`${GOOGLE_AI_TOKEN_KEY}_${uid}`, GOOGLE_AI_TOKEN_KEY] : [GOOGLE_AI_TOKEN_KEY];
+  keys.forEach((k) => {
+    if (typeof sessionStorage !== 'undefined') safeWrite(sessionStorage, k, '');
+    if (typeof localStorage !== 'undefined') safeWrite(localStorage, k, '');
+  });
+}
+
+export function getUserGoogleAiSession(uid) {
+  const payload = readGoogleTokenPayload(uid);
+  if (!payload?.accessToken) {
+    return { connected: false, email: '', accessToken: '', expiresAt: 0 };
+  }
+  return {
+    connected: true,
+    email: payload.email || '',
+    accessToken: payload.accessToken,
+    expiresAt: payload.expiresAt || 0
+  };
+}
+
 export function getUserAiSettings(uid) {
   const apiKey =
-    (uid ? safeGetStorage(`${USER_KEY_PREFIX}_${uid}`) : '') ||
-    safeGetStorage(USER_KEY_PREFIX);
+    (uid ? safeRead(localStorage, `${USER_KEY_PREFIX}_${uid}`) : '') ||
+    safeRead(localStorage, USER_KEY_PREFIX);
   const proxyUrl =
-    (uid ? safeGetStorage(`${USER_PROXY_PREFIX}_${uid}`) : '') ||
-    safeGetStorage(USER_PROXY_PREFIX);
+    (uid ? safeRead(localStorage, `${USER_PROXY_PREFIX}_${uid}`) : '') ||
+    safeRead(localStorage, USER_PROXY_PREFIX);
   return {
     apiKey: apiKey.trim(),
     proxyUrl: proxyUrl.trim()
@@ -43,23 +98,61 @@ export function saveUserAiSettings({ uid, apiKey = '', proxyUrl = '' }) {
   const cleanKey = String(apiKey || '').trim();
   const cleanProxy = String(proxyUrl || '').trim();
   if (uid) {
-    safeSetStorage(`${USER_KEY_PREFIX}_${uid}`, cleanKey);
-    safeSetStorage(`${USER_PROXY_PREFIX}_${uid}`, cleanProxy);
+    safeWrite(localStorage, `${USER_KEY_PREFIX}_${uid}`, cleanKey);
+    safeWrite(localStorage, `${USER_PROXY_PREFIX}_${uid}`, cleanProxy);
   }
-  safeSetStorage(USER_KEY_PREFIX, cleanKey);
-  safeSetStorage(USER_PROXY_PREFIX, cleanProxy);
+  safeWrite(localStorage, USER_KEY_PREFIX, cleanKey);
+  safeWrite(localStorage, USER_PROXY_PREFIX, cleanProxy);
 }
 
+/**
+ * Resolves current AI connection status for UI badges and banners.
+ */
 export function getAiConnectionStatus(uid) {
-  const envProxy = (import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim();
-  const { apiKey, proxyUrl } = getUserAiSettings(uid);
-  if (envProxy || proxyUrl) {
-    return { isConfigured: true, mode: 'proxy', label: '🌐 Live AI Proxy Connected' };
+  const googleSession = getUserGoogleAiSession(uid);
+  if (googleSession.connected) {
+    return {
+      isConfigured: true,
+      hasCentralProxy: Boolean((import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim()),
+      mode: 'google_oauth',
+      tone: 'personal',
+      email: googleSession.email,
+      label: 'Live Gemini • Personal Google'
+    };
   }
+
+  const { apiKey, proxyUrl: userProxy } = getUserAiSettings(uid);
   if (apiKey) {
-    return { isConfigured: true, mode: 'direct', label: '✨ Live Gemini API Connected' };
+    return {
+      isConfigured: true,
+      hasCentralProxy: Boolean((import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim()),
+      mode: 'custom_key',
+      tone: 'personal',
+      email: '',
+      label: 'Live Gemini • Custom Key'
+    };
   }
-  return { isConfigured: false, mode: 'offline', label: '🛡️ In-Silico Fallback' };
+
+  const envProxy = (import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim();
+  if (envProxy || userProxy) {
+    return {
+      isConfigured: true,
+      hasCentralProxy: Boolean(envProxy || userProxy),
+      mode: 'proxy',
+      tone: 'workspace',
+      email: '',
+      label: 'Live Gemini • Workspace'
+    };
+  }
+
+  return {
+    isConfigured: false,
+    hasCentralProxy: false,
+    mode: 'offline',
+    tone: 'fallback',
+    email: '',
+    label: 'In-Silico Fallback'
+  };
 }
 
 export function isProxyConfigured(uid) {
@@ -67,7 +160,113 @@ export function isProxyConfigured(uid) {
 }
 
 /**
- * Execute AI prompt via authenticated proxy or user-connected Gemini key.
+ * 1-Click OAuth flow allowing a user to connect their personal Google account
+ * to use their own Gemini API quota without overwriting their active university session.
+ */
+export async function connectUserGoogleAi(uid) {
+  const provider = new GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/generative-language.retriever');
+  provider.addScope('https://www.googleapis.com/auth/cloud-platform');
+  provider.setCustomParameters({ prompt: 'consent select_account' });
+
+  try {
+    let result = null;
+    const secondaryName = 'molqen-google-ai-oauth';
+    const existingSecondary = getApps().find((a) => a.name === secondaryName);
+
+    if (auth?.app?.options?.apiKey) {
+      const oauthApp = existingSecondary || initializeApp(auth.app.options, secondaryName);
+      const oauthAuth = getAuth(oauthApp);
+      result = await signInWithPopup(oauthAuth, provider);
+    } else if (auth?.currentUser) {
+      result = await reauthenticateWithPopup(auth.currentUser, provider);
+    } else {
+      result = await signInWithPopup(auth, provider);
+    }
+
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    const accessToken = cred?.accessToken || '';
+    const connectedEmail = result?.user?.email || auth?.currentUser?.email || '';
+
+    if (!accessToken) {
+      throw new Error('Google did not return an OAuth access token for Gemini.');
+    }
+
+    if (/@([^.]+\.)*(edu|ac\.in)$/i.test(connectedEmail)) {
+      // Allow storing only if Google actually granted the token, but surface clear notice if blocked downstream
+    }
+
+    const payload = JSON.stringify({
+      accessToken,
+      email: connectedEmail,
+      expiresAt: Date.now() + OAUTH_TTL_MS
+    });
+
+    const targetUid = uid || auth?.currentUser?.uid || '';
+    if (targetUid) {
+      if (typeof sessionStorage !== 'undefined') safeWrite(sessionStorage, `${GOOGLE_AI_TOKEN_KEY}_${targetUid}`, payload);
+      if (typeof localStorage !== 'undefined') safeWrite(localStorage, `${GOOGLE_AI_TOKEN_KEY}_${targetUid}`, payload);
+    }
+    if (typeof sessionStorage !== 'undefined') safeWrite(sessionStorage, GOOGLE_AI_TOKEN_KEY, payload);
+    if (typeof localStorage !== 'undefined') safeWrite(localStorage, GOOGLE_AI_TOKEN_KEY, payload);
+
+    return { connected: true, email: connectedEmail };
+  } catch (err) {
+    const code = err?.code || '';
+    const msg = String(err?.message || '');
+    const isWorkspaceRestriction =
+      code === 'auth/admin-restricted-operation' ||
+      /admin_policy_enforced|access_denied|org_internal|workspace/i.test(msg);
+
+    if (isWorkspaceRestriction) {
+      return {
+        connected: false,
+        error:
+          "Your university Google Workspace admin restricts direct Gemini OAuth—using MOLQEN's built-in AI or a personal @gmail.com / API key instead."
+      };
+    }
+
+    if (code === 'auth/popup-closed-by-user') {
+      return {
+        connected: false,
+        error: 'Google sign-in popup was closed before completing authorization.'
+      };
+    }
+
+    return {
+      connected: false,
+      error: msg || 'Unable to authorize Google account for Gemini AI.'
+    };
+  }
+}
+
+export function disconnectUserGoogleAi(uid) {
+  clearUserGoogleAiToken(uid);
+}
+
+function buildGeminiContents(prompt, history) {
+  const formattedHistory = Array.isArray(history)
+    ? history
+        .filter((m) => m && m.text && m.id !== 'welcome-init')
+        .slice(-8)
+        .map((m) => ({
+          role: m.sender === 'user' ? 'user' : 'model',
+          parts: [{ text: String(m.text) }]
+        }))
+    : [];
+
+  return [
+    ...formattedHistory,
+    { role: 'user', parts: [{ text: String(prompt || '') }] }
+  ];
+}
+
+/**
+ * Execute AI prompt across the 4-step Hybrid AI Routing Chain:
+ * 1. User's Google OAuth Bearer Token (`molqen_google_ai_token`)
+ * 2. User's Custom Local API Key (`molqen_user_gemini_key`)
+ * 3. Central MOLQEN Proxy (`VITE_GEMINI_PROXY_URL`)
+ * 4. Offline Fallback (returns isLive: false so caller renders in-silico fallback)
  */
 export async function executeAiQuery({
   prompt,
@@ -79,18 +278,121 @@ export async function executeAiQuery({
   isPI = false,
   telemetry = {}
 }) {
-  const envProxy = (import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim();
-  const { apiKey: userApiKey, proxyUrl: userProxyUrl } = getUserAiSettings(user?.uid);
-  const activeProxyUrl = envProxy || userProxyUrl;
+  const uid = user?.uid || auth?.currentUser?.uid || '';
   const model = import.meta.env.VITE_GEMINI_MODEL || 'gemini-2.5-flash';
+  const contents = buildGeminiContents(prompt, history);
+  const errors = [];
 
-  // 1. Route via backend Worker Proxy if configured
+  // --------------------------------------------------------------------------
+  // PRIORITY 1: User's Connected Google OAuth Token
+  // --------------------------------------------------------------------------
+  const googleSession = getUserGoogleAiSession(uid);
+  if (googleSession.connected && googleSession.accessToken) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 16000);
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${googleSession.accessToken}`
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          ...(systemInstruction
+            ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
+            : {}),
+          contents,
+          generationConfig: {
+            temperature: 0.4,
+            maxOutputTokens: 2048
+          }
+        })
+      });
+
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const data = await res.json();
+        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (answerText) {
+          return { answer: answerText, isLive: true, mode: 'google_oauth' };
+        }
+      }
+
+      if (res.status === 401 || res.status === 403) {
+        clearUserGoogleAiToken(uid);
+        errors.push(
+          res.status === 403
+            ? "Google OAuth token rejected (403)—your Google Workspace admin may restrict direct Gemini API access."
+            : 'Google OAuth session expired (401); cleared stored token.'
+        );
+      } else {
+        errors.push(`GOOGLE_OAUTH_HTTP_${res.status}`);
+      }
+    } catch (err) {
+      errors.push(err.name === 'AbortError' ? 'GOOGLE_OAUTH_TIMEOUT' : 'GOOGLE_OAUTH_NETWORK_ERROR');
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // PRIORITY 2: User's Custom Local API Key (`molqen_user_gemini_key`)
+  // --------------------------------------------------------------------------
+  const { apiKey: userApiKey, proxyUrl: userProxyUrl } = getUserAiSettings(uid);
+  if (userApiKey) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 16000);
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(userApiKey)}`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          ...(systemInstruction
+            ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
+            : {}),
+          contents,
+          generationConfig: {
+            temperature: 0.4,
+            maxOutputTokens: 2048
+          }
+        })
+      });
+
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const data = await res.json();
+        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (answerText) {
+          return { answer: answerText, isLive: true, mode: 'custom_key' };
+        }
+      }
+
+      const errData = await res.json().catch(() => ({}));
+      errors.push(errData?.error?.message || `GEMINI_KEY_HTTP_${res.status}`);
+    } catch (err) {
+      errors.push(err.name === 'AbortError' ? 'GEMINI_KEY_TIMEOUT' : 'GEMINI_KEY_NETWORK_ERROR');
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // PRIORITY 3: Central MOLQEN Proxy (`VITE_GEMINI_PROXY_URL`)
+  // --------------------------------------------------------------------------
+  const envProxy = (import.meta.env.VITE_GEMINI_PROXY_URL || import.meta.env.VITE_AI_PROXY_URL || '').trim();
+  const activeProxyUrl = envProxy || userProxyUrl;
+
   if (activeProxyUrl) {
     try {
       let idToken = null;
-      if (user && typeof user.getIdToken === 'function') {
+      const activeAuthUser = user || auth?.currentUser;
+      if (activeAuthUser && typeof activeAuthUser.getIdToken === 'function') {
         try {
-          idToken = await user.getIdToken();
+          idToken = await activeAuthUser.getIdToken();
         } catch (authErr) {
           console.warn('Could not acquire user ID token for AI proxy:', authErr.message);
         }
@@ -129,86 +431,19 @@ export async function executeAiQuery({
         }
       }
 
-      return {
-        answer: null,
-        isLive: false,
-        error: `PROXY_HTTP_${res.status}`
-      };
+      errors.push(`PROXY_HTTP_${res.status}`);
     } catch (err) {
-      return {
-        answer: null,
-        isLive: false,
-        error: err.name === 'AbortError' ? 'PROXY_TIMEOUT' : 'PROXY_NETWORK_ERROR'
-      };
+      errors.push(err.name === 'AbortError' ? 'PROXY_TIMEOUT' : 'PROXY_NETWORK_ERROR');
     }
   }
 
-  // 2. Route via user-connected Gemini API key stored locally in browser
-  if (userApiKey) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 18000);
-
-      const formattedHistory = Array.isArray(history)
-        ? history
-            .filter((m) => m && m.text && m.id !== 'welcome-init')
-            .slice(-8)
-            .map((m) => ({
-              role: m.sender === 'user' ? 'user' : 'model',
-              parts: [{ text: String(m.text) }]
-            }))
-        : [];
-
-      const contents = [
-        ...formattedHistory,
-        { role: 'user', parts: [{ text: String(prompt || '') }] }
-      ];
-
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(userApiKey)}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          ...(systemInstruction
-            ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
-            : {}),
-          contents,
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 2048
-          }
-        })
-      });
-
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        const answerText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (answerText) {
-          return { answer: answerText, isLive: true, mode: 'direct' };
-        }
-      }
-
-      const errData = await res.json().catch(() => ({}));
-      return {
-        answer: null,
-        isLive: false,
-        error: errData?.error?.message || `GEMINI_HTTP_${res.status}`
-      };
-    } catch (err) {
-      return {
-        answer: null,
-        isLive: false,
-        error: err.name === 'AbortError' ? 'GEMINI_TIMEOUT' : 'GEMINI_NETWORK_ERROR'
-      };
-    }
-  }
-
+  // --------------------------------------------------------------------------
+  // PRIORITY 4: Offline In-Silico Fallback signal
+  // --------------------------------------------------------------------------
   return {
     answer: null,
     isLive: false,
-    error: 'AI_NOT_CONFIGURED'
+    mode: 'offline',
+    error: errors.length > 0 ? errors.join(' | ') : 'AI_NOT_CONFIGURED'
   };
 }

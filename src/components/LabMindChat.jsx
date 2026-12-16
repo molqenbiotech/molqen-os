@@ -22,7 +22,9 @@ import {
   executeAiQuery,
   getAiConnectionStatus,
   getUserAiSettings,
-  saveUserAiSettings
+  saveUserAiSettings,
+  connectUserGoogleAi,
+  disconnectUserGoogleAi
 } from '../services/geminiService';
 
 /**
@@ -254,8 +256,9 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
   const cryptoStatus = 'AES-GCM-256 Active';
   const [isAggregating, setIsAggregating] = useState(false);
   const [showAiConfig, setShowAiConfig] = useState(false);
+  const [showManualKeySection, setShowManualKeySection] = useState(false);
+  const [isConnectingGoogleAi, setIsConnectingGoogleAi] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(() => getUserAiSettings(user?.uid).apiKey);
-  const [proxyUrlInput, setProxyUrlInput] = useState(() => getUserAiSettings(user?.uid).proxyUrl);
   const [aiSettingsNonce, setAiSettingsNonce] = useState(0);
   const [aiErrorBanner, setAiErrorBanner] = useState('');
   const messagesEndRef = useRef(null);
@@ -605,7 +608,8 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
         );
         apiSuccess = true;
       } else if (aiConnection.isConfigured && aiResult.error) {
-        setAiErrorBanner(`Live AI fallback notice: ${aiResult.error}. Check your Gemini API Key or Proxy URL in 🔑 AI Settings.`);
+        setAiErrorBanner(aiResult.error);
+        setAiSettingsNonce((n) => n + 1);
       }
 
       // 4. Seamless In-Silico Scientific Engine Fallback (Zero errors shown to user)
@@ -763,9 +767,55 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
                   <span style={{ color: '#94a3b8' }}>•</span>
                   <span>{currentLab?.name || 'Workspace'}</span>
                   <span style={{ color: '#94a3b8' }}>•</span>
-                  <span style={{ color: aiConnection.isConfigured ? '#059669' : '#d97706', fontSize: '9px', fontWeight: '700' }}>
-                    {aiConnection.label}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiConfig((prev) => !prev)}
+                    style={{
+                      background:
+                        aiConnection.tone === 'workspace'
+                          ? '#ECFDF5'
+                          : aiConnection.tone === 'personal'
+                            ? '#F0FDFA'
+                            : '#FFFBEB',
+                      border: `1px solid ${
+                        aiConnection.tone === 'workspace'
+                          ? '#A7F3D0'
+                          : aiConnection.tone === 'personal'
+                            ? '#99F6E4'
+                            : '#FDE68A'
+                      }`,
+                      borderRadius: '999px',
+                      padding: '1px 7px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      cursor: 'pointer',
+                      fontSize: '9.5px',
+                      fontWeight: '700',
+                      color:
+                        aiConnection.tone === 'workspace'
+                          ? '#047857'
+                          : aiConnection.tone === 'personal'
+                            ? '#0F766E'
+                            : '#B45309'
+                    }}
+                    title="Open Hybrid AI Connection Settings"
+                  >
+                    <span
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background:
+                          aiConnection.tone === 'workspace'
+                            ? '#10B981'
+                            : aiConnection.tone === 'personal'
+                              ? '#0D9488'
+                              : '#D97706'
+                      }}
+                    />
+                    <span>{aiConnection.label}</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -775,18 +825,18 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
                 onClick={() => setShowAiConfig((prev) => !prev)}
                 className="tactile-pill-btn"
                 style={{
-                  background: aiConnection.isConfigured ? '#F0FDFA' : '#FFFBEB',
-                  border: `1px solid ${aiConnection.isConfigured ? '#99F6E4' : '#FDE68A'}`,
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
                   borderRadius: '6px',
                   padding: '3px 8px',
                   fontSize: '10.5px',
-                  fontWeight: '700',
-                  color: aiConnection.isConfigured ? '#0F766E' : '#B45309',
+                  fontWeight: '600',
+                  color: '#334155',
                   cursor: 'pointer'
                 }}
-                title="Connect your Gemini API Key or Worker Proxy URL for live AI"
+                title="AI Settings (Personal Google OAuth / API Key)"
               >
-                {aiConnection.isConfigured ? '🔑 Live AI' : '🔑 Connect AI'}
+                ⚙️ AI Settings
               </button>
               <button
                 type="button"
@@ -904,95 +954,217 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
             )}
           </div>
 
-          {/* Inline Live AI Connection Drawer (User Browser Key / Proxy URL) */}
+          {/* Clinical Light Hybrid AI Connection Popover */}
           {showAiConfig && (
             <div
               style={{
-                padding: '12px 14px',
-                background: '#F0FDFA',
-                borderBottom: '1px solid #99F6E4',
+                padding: '14px',
+                background: '#FFFFFF',
+                borderBottom: '1px solid #E2E8F0',
+                boxShadow: '0 6px 18px rgba(15, 23, 42, 0.06)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '8px',
+                gap: '10px',
                 flexShrink: 0
               }}
             >
-              <div style={{ fontSize: '11.5px', fontWeight: '700', color: '#0F766E' }}>
-                Connect Live Gemini AI (Saved Locally in Your Browser)
-              </div>
-              <input
-                type="password"
-                placeholder="Paste Google Gemini API Key (AIza...)"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '7px 10px',
-                  borderRadius: '7px',
-                  border: '1px solid #99F6E4',
-                  background: '#FFFFFF',
-                  fontSize: '11.5px',
-                  boxSizing: 'border-box'
-                }}
-              />
-              <input
-                type="url"
-                placeholder="Optional: Worker Proxy URL (https://...)"
-                value={proxyUrlInput}
-                onChange={(e) => setProxyUrlInput(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '7px 10px',
-                  borderRadius: '7px',
-                  border: '1px solid #CBD5E1',
-                  background: '#FFFFFF',
-                  fontSize: '11.5px',
-                  boxSizing: 'border-box'
-                }}
-              />
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveUserAiSettings({
-                      uid: user?.uid,
-                      apiKey: apiKeyInput,
-                      proxyUrl: proxyUrlInput
-                    });
-                    setAiSettingsNonce((n) => n + 1);
-                    setAiErrorBanner('');
-                    setShowAiConfig(false);
-                    showToast('Live Gemini AI connection updated!', { type: 'success', icon: '✨' });
-                  }}
-                  style={{
-                    flex: 1,
-                    background: '#0D9488',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '7px',
-                    padding: '7px 10px',
-                    fontSize: '11.5px',
-                    fontWeight: '700',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Save & Activate Live AI
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#0F172A' }}>
+                    Hybrid Gemini AI Connection
+                  </div>
+                  <div style={{ fontSize: '10.5px', color: '#64748B' }}>
+                    Active: <strong>{aiConnection.label}</strong>
+                    {aiConnection.email ? ` (${aiConnection.email})` : ''}
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowAiConfig(false)}
                   style={{
-                    background: '#FFFFFF',
-                    color: '#475569',
-                    border: '1px solid #CBD5E1',
-                    borderRadius: '7px',
-                    padding: '7px 10px',
-                    fontSize: '11.5px',
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '6px',
+                    padding: '3px 7px',
+                    fontSize: '11px',
+                    color: '#64748B',
                     cursor: 'pointer'
                   }}
                 >
-                  Close
+                  ✕
                 </button>
+              </div>
+
+              {/* 1. Primary 1-Click Google OAuth Option */}
+              {aiConnection.mode === 'google_oauth' ? (
+                <div
+                  style={{
+                    background: '#F0FDFA',
+                    border: '1px solid #99F6E4',
+                    borderRadius: '10px',
+                    padding: '9px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px'
+                  }}
+                >
+                  <div style={{ fontSize: '11.5px', color: '#0F766E', fontWeight: '600' }}>
+                    ✓ Linked Google Quota: {aiConnection.email || 'Connected'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      disconnectUserGoogleAi(user?.uid);
+                      setAiSettingsNonce((n) => n + 1);
+                      showToast('Disconnected personal Google AI', { type: 'info', icon: '🔌' });
+                    }}
+                    style={{
+                      background: '#FFFFFF',
+                      border: '1px solid #CBD5E1',
+                      color: '#475569',
+                      borderRadius: '7px',
+                      padding: '4px 9px',
+                      fontSize: '11px',
+                      fontWeight: '600',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isConnectingGoogleAi}
+                  onClick={async () => {
+                    setIsConnectingGoogleAi(true);
+                    setAiErrorBanner('');
+                    const res = await connectUserGoogleAi(user?.uid);
+                    setIsConnectingGoogleAi(false);
+                    if (res.connected) {
+                      setAiSettingsNonce((n) => n + 1);
+                      showToast(`Connected Personal Google AI (${res.email})`, {
+                        type: 'success',
+                        icon: '✨'
+                      });
+                    } else if (res.error) {
+                      setAiErrorBanner(res.error);
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: '9px',
+                    border: '1px solid #0D9488',
+                    background: '#0D9488',
+                    color: '#FFFFFF',
+                    fontSize: '11.5px',
+                    fontWeight: '700',
+                    cursor: isConnectingGoogleAi ? 'wait' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <span>🔗</span>
+                  <span>
+                    {isConnectingGoogleAi
+                      ? 'Connecting Google Account...'
+                      : 'Connect My Google Account (Use Personal Gemini Quota)'}
+                  </span>
+                </button>
+              )}
+
+              {/* 2. Collapsible Secondary Option: Paste Gemini API Key */}
+              <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowManualKeySection((prev) => !prev)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    color: '#0F766E',
+                    fontSize: '11px',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    textDecoration: 'underline'
+                  }}
+                >
+                  {showManualKeySection ? '▾ Hide manual API key entry' : '▸ Or paste a Gemini API key manually'}
+                </button>
+
+                {showManualKeySection && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '8px' }}>
+                    <input
+                      type="password"
+                      placeholder="AIzaSy... (stored only in your browser)"
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '7px 10px',
+                        borderRadius: '7px',
+                        border: '1px solid #CBD5E1',
+                        background: '#F8FAFC',
+                        fontSize: '11.5px',
+                        color: '#0F172A',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveUserAiSettings({
+                            uid: user?.uid,
+                            apiKey: apiKeyInput
+                          });
+                          setAiSettingsNonce((n) => n + 1);
+                          setAiErrorBanner('');
+                          setShowAiConfig(false);
+                          showToast('Custom Gemini API Key saved!', { type: 'success', icon: '🔑' });
+                        }}
+                        style={{
+                          flex: 1,
+                          background: '#0F172A',
+                          color: '#FFFFFF',
+                          border: 'none',
+                          borderRadius: '7px',
+                          padding: '6px 10px',
+                          fontSize: '11px',
+                          fontWeight: '700',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setApiKeyInput('');
+                          saveUserAiSettings({ uid: user?.uid, apiKey: '' });
+                          setAiSettingsNonce((n) => n + 1);
+                          showToast('Cleared custom API key', { type: 'info', icon: '🧹' });
+                        }}
+                        style={{
+                          background: '#FFFFFF',
+                          color: '#64748B',
+                          border: '1px solid #CBD5E1',
+                          borderRadius: '7px',
+                          padding: '6px 10px',
+                          fontSize: '11px',
+                          fontWeight: '600',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1009,13 +1181,13 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
               gap: '12px'
             }}
           >
-            {!aiConnection.isConfigured && (
+            {!aiConnection.isConfigured && !aiConnection.hasCentralProxy && (
               <div
                 style={{
                   background: '#fffbeb',
                   border: '1px solid #fde68a',
                   borderRadius: '10px',
-                  padding: '10px 12px',
+                  padding: '9px 12px',
                   fontSize: '11px',
                   color: '#92400e',
                   display: 'flex',
@@ -1026,7 +1198,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
                 }}
               >
                 <span>
-                  <strong>Offline Fallback Mode:</strong> Connect your Gemini API Key for live conversational AI replies.
+                  <strong>In-Silico Fallback:</strong> Link your Google account or Gemini key in AI Settings for live AI.
                 </span>
                 <button
                   type="button"
@@ -1043,7 +1215,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
                     whiteSpace: 'nowrap'
                   }}
                 >
-                  🔑 Connect Key
+                  ⚙️ AI Settings
                 </button>
               </div>
             )}
