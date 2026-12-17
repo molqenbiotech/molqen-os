@@ -12,10 +12,9 @@ import {
   getDocs,
   deleteDoc,
   doc,
-  limit,
   serverTimestamp 
 } from 'firebase/firestore';
-import { encryptLabPayload, decryptLabPayload } from '../utils/labCrypto';
+import { encryptLabPayload } from '../utils/labCrypto';
 import { showToast } from '../utils/toast';
 import { playTactileClick } from '../utils/audioFeedback';
 import {
@@ -272,21 +271,22 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
   const isPI = role === 'faculty' || role === 'pi' || role === 'teacher';
   const userRole = isPI ? 'faculty' : 'student';
 
-  // Default initial greeting message
-  const defaultWelcomeMessage = useMemo(() => ({
-    id: 'welcome-init',
-    sender: 'ai',
-    text: `Hello! I am **MOLQEN AI**, your unified bench co-pilot for **${currentLab?.name || 'Active Workspace'}**.\n\n` +
-      (isPI
-        ? `*Executive Faculty Mode Active*: I am synced to your lab's telemetry to assist with inventory burn-rates, grant tracking, protocol compliance reviews, and equipment bottlenecks.`
-        : `*Student Bench Assistant Active*: I am ready to guide your buffer dilutions, PCR MasterMix calculations ($C_1V_1 = C_2V_2$), spectrophotometry kinetics, and SOP lookups.`),
-    questionSource: 'Session Welcome',
-    timestamp: 'Just now',
-    learnedStatus: null,
-    isEncrypted: true
-  }), [currentLab?.name, isPI]);
+  // Strictly namespaced in-memory session per user + lab (never auto-restores old chats)
+  const scopeKey = `${user?.uid || 'anon'}_${currentLab?.id || 'none'}`;
+  const [sessionsByScope, setSessionsByScope] = useState({});
+  const messages = useMemo(() => sessionsByScope[scopeKey] || [], [sessionsByScope, scopeKey]);
 
-  const [messages, setMessages] = useState(() => [defaultWelcomeMessage]);
+  const setMessagesForScope = useCallback(
+    (updater) => {
+      setSessionsByScope((prev) => {
+        const currentList = prev[scopeKey] || [];
+        const nextList = typeof updater === 'function' ? updater(currentList) : updater;
+        return { ...prev, [scopeKey]: nextList };
+      });
+    },
+    [scopeKey]
+  );
+
   const handleSendRef = useRef(null);
 
   // Scroll to bottom on new messages
@@ -330,81 +330,9 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     return () => clearInterval(timer);
   }, [cooldown]);
 
-  // Load user-isolated encrypted session history when switching lab/user or opening
-  useEffect(() => {
-    if (!user?.uid || !currentLab?.id || !isOpen) return;
-
-    let isMounted = true;
-    const cryptoScopeId = `${currentLab.id}_${user.uid}`;
-
-    const loadEncryptedHistory = async () => {
-      try {
-        const convRef = collection(db, 'users', user.uid, 'ai_conversations');
-        const qConv = query(convRef, where('labId', '==', currentLab.id), limit(25));
-        const snap = await getDocs(qConv);
-
-        if (!isMounted) return;
-
-        if (snap.empty) {
-          setMessages([defaultWelcomeMessage]);
-          return;
-        }
-
-        const sortedDocs = [...snap.docs].sort((a, b) => {
-          const da = a.data();
-          const dbData = b.data();
-          const ta = da.createdAtMs || (da.timestamp?.toMillis ? da.timestamp.toMillis() : 0);
-          const tb = dbData.createdAtMs || (dbData.timestamp?.toMillis ? dbData.timestamp.toMillis() : 0);
-          return ta - tb;
-        }).slice(-12);
-
-        const loaded = [];
-        for (const docSnap of sortedDocs) {
-          const data = docSnap.data();
-          const decryptedPrompt = await decryptLabPayload(data.encryptedPrompt, data.promptIv, cryptoScopeId);
-          const decryptedResponse = await decryptLabPayload(data.encryptedResponse, data.responseIv, cryptoScopeId);
-
-          if (decryptedPrompt) {
-            loaded.push({
-              id: `usr_${docSnap.id}`,
-              sender: 'user',
-              text: decryptedPrompt,
-              timestamp: data.timestamp?.toDate ? data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Saved',
-              isEncrypted: true
-            });
-          }
-          if (decryptedResponse) {
-            // Sanitize legacy offline errors from database
-            const cleanText = (decryptedResponse.includes('Offline') || decryptedResponse.includes('Unable to stream') || decryptedResponse.includes('Load failed'))
-              ? generateInSilicoBenchResponse(decryptedPrompt || 'hi', currentLab, userRole, isPI, {})
-              : decryptedResponse;
-
-            loaded.push({
-              id: `ai_${docSnap.id}`,
-              sender: 'ai',
-              text: cleanText,
-              questionSource: decryptedPrompt,
-              timestamp: data.timestamp?.toDate ? data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Saved',
-              isEncrypted: true
-            });
-          }
-        }
-
-        if (isMounted) {
-          setMessages(loaded.length > 0 ? [defaultWelcomeMessage, ...loaded] : [defaultWelcomeMessage]);
-        }
-      } catch (err) {
-        console.warn('Could not load encrypted chat history:', err);
-      }
-    };
-
-    loadEncryptedHistory();
-    return () => { isMounted = false; };
-  }, [user?.uid, currentLab, isOpen, defaultWelcomeMessage, userRole, isPI]);
-
   // Handle Feedback (👍 / 👎)
   const handleFeedback = async (msgId, isHelpful, querySource, answerText) => {
-    setMessages((prev) =>
+    setMessagesForScope((prev) =>
       prev.map((m) =>
         m.id === msgId ? { ...m, learnedStatus: isHelpful } : m
       )
@@ -428,30 +356,83 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
   };
 
   /**
-   * Dynamic Bench Context Aggregator:
-   * Collects live, isolated telemetry exclusively from currentLab.id
+   * Strict Multi-Tenant Bench Context Aggregator:
+   * Collects live telemetry strictly filtered by activeLabId (`currentLab.id`) and approved lab membership.
+   * Never queries global `users` or `profiles` collections.
    */
   const aggregateBenchContext = useCallback(async () => {
-    if (!currentLab?.id) return { inventorySummary: 'No active lab context', bookingsSummary: '', sopsSummary: '', presenceSummary: '' };
+    const activeLabId = currentLab?.id;
+    const activeLabName = currentLab?.name || 'Active Workspace';
+    if (!activeLabId) {
+      return {
+        personnelSummary: 'No active workspace selected.',
+        inventorySummary: 'No active lab context',
+        bookingsSummary: '',
+        sopsSummary: '',
+        elnSummary: '',
+        presenceSummary: ''
+      };
+    }
 
+    const currentUserLabel = user?.displayName || user?.email || 'Investigator';
+    let personnelSummary = `Signed-in user: ${currentUserLabel} (${userRole}). Approved students in "${activeLabName}": 0.`;
     let inventorySummary = 'Chemical stocks: None recorded.';
     let bookingsSummary = 'Equipment schedules: No runs scheduled today.';
     let sopsSummary = 'Official SOPs: No published SOPs registered.';
-    let presenceSummary = 'Bench Presence: Single user active.';
+    let elnSummary = 'ELN records: None recorded in this workspace.';
+    let presenceSummary = `Currently at Bench: ${currentUserLabel} (${userRole})`;
+
+    const approvedUidSet = new Set(user?.uid ? [user.uid] : []);
+    const approvedEmailSet = new Set(user?.email ? [user.email.toLowerCase()] : []);
 
     try {
-      // 1. Reagents & Stock Telemetry
-      const reagentsRef = collection(db, 'reagents');
-      const qReagents = query(reagentsRef, where('labId', '==', currentLab.id));
-      const reagentSnap = await getDocs(qReagents);
+      // 1. Strictly Scoped Approved Lab Members (labId === activeLabId && status === 'active')
+      const membersSnap = await getDocs(
+        query(
+          collection(db, 'lab_members'),
+          where('labId', '==', activeLabId),
+          where('status', '==', 'active')
+        )
+      );
+
+      const approvedStudents = [];
+      const approvedFaculty = [];
+
+      membersSnap.docs.forEach((docSnap) => {
+        const m = docSnap.data();
+        if (m.labId !== activeLabId || m.status !== 'active') return;
+        if (m.uid) approvedUidSet.add(m.uid);
+        if (m.email) approvedEmailSet.add(String(m.email).toLowerCase());
+        const memberName = m.displayName || m.name || m.email || 'Member';
+        const mRole = String(m.role || '').toLowerCase();
+        if (mRole === 'faculty' || mRole === 'pi' || mRole === 'teacher') {
+          approvedFaculty.push(memberName);
+        } else {
+          approvedStudents.push(memberName);
+        }
+      });
+
+      personnelSummary =
+        `Signed-in User: ${currentUserLabel} (${userRole}). ` +
+        `Approved Students in "${activeLabName}": ${approvedStudents.length}` +
+        (approvedStudents.length > 0 ? ` (${approvedStudents.slice(0, 20).join(', ')})` : ' (0 students enrolled)') +
+        `. Approved Faculty/PIs: ${approvedFaculty.length}` +
+        (approvedFaculty.length > 0 ? ` (${approvedFaculty.slice(0, 10).join(', ')})` : '') +
+        '.';
+
+      // 2. Reagents & Stock Telemetry (strictly labId === activeLabId)
+      const reagentSnap = await getDocs(
+        query(collection(db, 'reagents'), where('labId', '==', activeLabId))
+      );
       if (!reagentSnap.empty) {
         const stocks = [];
         const lowStocks = [];
         const nearExpiry = [];
         const now = Date.now();
 
-        reagentSnap.docs.forEach((doc) => {
-          const d = doc.data();
+        reagentSnap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.labId !== activeLabId) return;
           stocks.push(`${d.name} (${d.quantity} ${d.unit || 'units'})`);
           if (Number(d.quantity) <= 5) {
             lowStocks.push(`${d.name} [LOW: ${d.quantity} ${d.unit}]`);
@@ -464,53 +445,80 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
           }
         });
 
-        inventorySummary = `Total Registered Chemicals: ${stocks.length}. Stocks: ${stocks.slice(0, 15).join(', ')}. ` +
-          (lowStocks.length > 0 ? `🚨 CRITICAL LOW STOCK: ${lowStocks.join(', ')}. ` : 'All core stocks sufficient. ') +
-          (nearExpiry.length > 0 ? `⚠️ EXPIRING SOON: ${nearExpiry.join(', ')}.` : '');
+        if (stocks.length > 0) {
+          inventorySummary =
+            `Total Registered Chemicals: ${stocks.length}. Stocks: ${stocks.slice(0, 15).join(', ')}. ` +
+            (lowStocks.length > 0 ? `CRITICAL LOW STOCK: ${lowStocks.join(', ')}. ` : 'All core stocks sufficient. ') +
+            (nearExpiry.length > 0 ? `EXPIRING SOON: ${nearExpiry.join(', ')}.` : '');
+        }
       }
 
-      // 2. Equipment Bookings & Instrument Telemetry
-      const bookingsRef = collection(db, 'equipment_bookings');
-      const qBookings = query(bookingsRef, where('labId', '==', currentLab.id));
-      const bookingSnap = await getDocs(qBookings);
+      // 3. Equipment Bookings (strictly labId === activeLabId)
+      const bookingSnap = await getDocs(
+        query(collection(db, 'equipment_bookings'), where('labId', '==', activeLabId))
+      );
       if (!bookingSnap.empty) {
-        const bookingsList = bookingSnap.docs.map(doc => {
-          const b = doc.data();
-          return `${b.instrument || 'Instrument'} by ${b.researcher || 'User'} (${b.date || 'Today'} ${b.timeSlot || ''})`;
-        });
-        bookingsSummary = `Active Instrument Reservations: ${bookingsList.slice(0, 8).join('; ')}`;
+        const bookingsList = bookingSnap.docs
+          .map((docSnap) => docSnap.data())
+          .filter((b) => b.labId === activeLabId)
+          .map((b) => `${b.instrument || 'Instrument'} by ${b.researcher || 'User'} (${b.date || 'Today'} ${b.timeSlot || ''})`);
+        if (bookingsList.length > 0) {
+          bookingsSummary = `Active Instrument Reservations: ${bookingsList.slice(0, 8).join('; ')}`;
+        }
       }
 
-      // 3. Official Lab SOPs & Protocols
-      const sopsRef = collection(db, 'knowledge_base');
-      const qSops = query(sopsRef, where('labId', '==', currentLab.id));
-      const sopsSnap = await getDocs(qSops);
+      // 4. Official Lab SOPs & Protocols (strictly labId === activeLabId)
+      const sopsSnap = await getDocs(
+        query(collection(db, 'knowledge_base'), where('labId', '==', activeLabId))
+      );
       if (!sopsSnap.empty) {
-        const sopsList = sopsSnap.docs.map(doc => {
-          const s = doc.data();
-          return `"${s.title}" [Hazard: ${s.hazardLevel || 'Standard'}]`;
-        });
-        sopsSummary = `Registered Lab SOPs: ${sopsList.slice(0, 8).join(', ')}`;
+        const sopsList = sopsSnap.docs
+          .map((docSnap) => docSnap.data())
+          .filter((s) => s.labId === activeLabId)
+          .map((s) => `"${s.title}" [Hazard: ${s.hazardLevel || 'Standard'}]`);
+        if (sopsList.length > 0) {
+          sopsSummary = `Registered Lab SOPs: ${sopsList.slice(0, 8).join(', ')}`;
+        }
       }
 
-      // 4. Real-Time Bench Presence
-      const presenceRef = collection(db, 'lab_presence');
-      const qPresence = query(presenceRef, where('labId', '==', currentLab.id));
-      const presenceSnap = await getDocs(qPresence);
+      // 5. Lab ELN Entries (strictly labId === activeLabId, excluding other users' sandbox drafts)
+      const elnSnap = await getDocs(
+        query(collection(db, 'eln_entries'), where('labId', '==', activeLabId))
+      );
+      if (!elnSnap.empty) {
+        const scopedElns = elnSnap.docs
+          .map((docSnap) => docSnap.data())
+          .filter((e) => e.labId === activeLabId && (!e.isPrivateSandbox || e.authorUid === user?.uid));
+        if (scopedElns.length > 0) {
+          const titles = scopedElns.slice(0, 6).map((e) => e.title || 'Untitled Experiment');
+          elnSummary = `ELN Entries (${scopedElns.length}): ${titles.join(', ')}`;
+        }
+      }
+
+      // 6. Real-Time Bench Presence (strictly labId === activeLabId AND approved member of activeLabId)
+      const presenceSnap = await getDocs(
+        query(collection(db, 'lab_presence'), where('labId', '==', activeLabId))
+      );
       if (!presenceSnap.empty) {
-        const presentMembers = presenceSnap.docs.map(doc => {
-          const p = doc.data();
-          return `${p.displayName || p.email} (${p.role || 'Member'})`;
-        });
-        presenceSummary = `Currently at Bench: ${presentMembers.join(', ')}`;
+        const presentMembers = presenceSnap.docs
+          .map((docSnap) => docSnap.data())
+          .filter(
+            (p) =>
+              p.labId === activeLabId &&
+              ((p.uid && approvedUidSet.has(p.uid)) ||
+                (p.email && approvedEmailSet.has(String(p.email).toLowerCase())))
+          )
+          .map((p) => `${p.displayName || p.email} (${p.role || 'Member'})`);
+        if (presentMembers.length > 0) {
+          presenceSummary = `Currently at Bench: ${presentMembers.join(', ')}`;
+        }
       }
-
     } catch (err) {
       console.warn('Bench telemetry aggregation notice:', err);
     }
 
-    return { inventorySummary, bookingsSummary, sopsSummary, presenceSummary };
-  }, [currentLab]);
+    return { personnelSummary, inventorySummary, bookingsSummary, sopsSummary, elnSummary, presenceSummary };
+  }, [currentLab?.id, currentLab?.name, user?.uid, user?.email, user?.displayName, userRole]);
 
   // Handle Message Submission
   const handleSend = async (e, overridePrompt) => {
@@ -519,7 +527,7 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     if (!queryText || isTyping || cooldown > 0) return;
 
     if (!currentLab?.id) {
-      alert('Please join or create a Laboratory Workspace before initiating MOLQEN AI.');
+      showToast('Please join or create a Laboratory Workspace before using MOLQEN AI.', { type: 'warning' });
       return;
     }
 
@@ -532,7 +540,8 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     };
 
     const aiMsgId = 'ai_' + Date.now();
-    setMessages((prev) => [
+    const priorHistory = messages;
+    setMessagesForScope((prev) => [
       ...prev,
       userMessage,
       {
@@ -553,8 +562,15 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     let fullAnswer = '';
 
     try {
-      // 1. Live Telemetry Aggregation with quick 1.2s timeout
-      let telemetry = { inventorySummary: '', bookingsSummary: '', sopsSummary: '', presenceSummary: '' };
+      // 1. Live Telemetry Aggregation strictly scoped to currentLab.id
+      let telemetry = {
+        personnelSummary: '',
+        inventorySummary: '',
+        bookingsSummary: '',
+        sopsSummary: '',
+        elnSummary: '',
+        presenceSummary: ''
+      };
       try {
         const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(telemetry), 1200));
         telemetry = await Promise.race([aggregateBenchContext(), timeoutPromise]);
@@ -563,15 +579,19 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
       }
       setIsAggregating(false);
 
-      // 2. Domain System Prompt supporting Wet-Lab Protocols, Procurement Correspondence, & Calculations
-      const systemInstruction = `You are MOLQEN AI, an intelligent, conversational scientific bench & laboratory operations co-pilot for "${currentLab?.name || 'Active Lab'}" (ID: ${currentLab.id}).
+      // 2. Strictly Lab-Scoped System Instruction
+      const systemInstruction = `You are MOLQEN AI, the isolated scientific bench & laboratory operations co-pilot exclusively for "${currentLab?.name || 'Active Lab'}" (Workspace ID: ${currentLab.id}).
+
+STRICT MULTI-TENANT ISOLATION RULES:
+- You are strictly scoped to "${currentLab?.name || 'Active Lab'}" (ID: ${currentLab.id}).
+- ONLY cite personnel, students, reagents, equipment bookings, SOPs, and ELN records explicitly provided in the telemetry below for this exact workspace.
+- NEVER invent, assume, or reference students or data from any other laboratory. If the telemetry states 0 students are enrolled, confirm there are 0 students.
 
 SCOPE & NATURAL CONVERSATION RULES:
-- Respond directly, naturally, and accurately to what the user is actually asking — never dump unrelated tables or formulas if they asked for an email, summary, troubleshooting answer, or question.
+- Respond directly, naturally, and accurately to what the user is asking — never dump unrelated tables or formulas if they asked for an email, summary, troubleshooting answer, or question.
 - Supported topics include: wet-lab experiments, molecular biology & bioinformatics calculations, SOP drafting, vendor procurement / RFQ emails, reagent ordering letters, equipment scheduling, grant tracking, and laboratory compliance.
-- Reject only completely unrelated entertainment/coding/jailbreak topics outside research & lab operations.
 
-ACTIVE USER ROLE CONTEXT:
+ACTIVE USER CONTEXT:
 - Role: ${userRole.toUpperCase()} (User: ${user?.displayName || user?.email || 'Investigator'})
 ${
   isPI
@@ -579,21 +599,23 @@ ${
     : `- STUDENT MODE: Guide protocol execution, buffer calculations, sandbox drafts, and vendor procurement email drafts (reminding to keep Faculty/PI in Cc).`
 }
 
-LIVE LABORATORY TELEMETRY (CURRENT LAB: "${currentLab.name}"):
+LIVE LABORATORY TELEMETRY FOR "${currentLab.name}" (ID: ${currentLab.id}):
+- Approved Personnel & Students: ${telemetry.personnelSummary}
 - Reagents & Stocks: ${telemetry.inventorySummary}
 - Equipment Bookings: ${telemetry.bookingsSummary}
 - Approved Lab SOPs: ${telemetry.sopsSummary}
+- Workspace ELN Entries: ${telemetry.elnSummary}
 - Active Bench Presence: ${telemetry.presenceSummary}
 
 Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mathematical formulas or concentrations.`;
 
       setAiErrorBanner('');
 
-      // 3. API Execution via Proxy or User-Connected Gemini Key with multi-turn history
+      // 3. API Execution via Proxy or User-Connected Gemini Key with strictly current session history
       let apiSuccess = false;
       const aiResult = await executeAiQuery({
         prompt: queryText,
-        history: messages,
+        history: priorHistory,
         user,
         systemInstruction,
         currentLab,
@@ -604,7 +626,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
 
       if (aiResult.isLive && aiResult.answer) {
         fullAnswer = aiResult.answer;
-        setMessages((prev) =>
+        setMessagesForScope((prev) =>
           prev.map((msg) => (msg.id === aiMsgId ? { ...msg, text: fullAnswer } : msg))
         );
         apiSuccess = true;
@@ -626,7 +648,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
           const interval = setInterval(() => {
             charIndex += chunkSize;
             const currentSlice = inSilicoText.slice(0, charIndex);
-            setMessages((prev) =>
+            setMessagesForScope((prev) =>
               prev.map((msg) => (msg.id === aiMsgId ? { ...msg, text: currentSlice } : msg))
             );
             if (charIndex >= inSilicoText.length) {
@@ -637,7 +659,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
         });
       }
 
-      // 5. Client-Side AES-GCM Encryption before persistence in private user enclave
+      // 5. Client-Side AES-GCM Encryption audit log in private user enclave
       try {
         if (user?.uid && currentLab?.id) {
           const cryptoScopeId = `${currentLab.id}_${user.uid}`;
@@ -666,7 +688,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
       console.warn('AI pipeline handled gracefully:', err);
       if (!fullAnswer) {
         const fallbackText = generateInSilicoBenchResponse(queryText, currentLab, userRole, isPI, {});
-        setMessages((prev) =>
+        setMessagesForScope((prev) =>
           prev.map((msg) => (msg.id === aiMsgId ? { ...msg, text: fallbackText } : msg))
         );
       }
@@ -680,8 +702,8 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
     handleSendRef.current = handleSend;
   });
 
-  const conversationMessages = messages.filter((m) => m.id !== 'welcome-init');
-  const isChatEmpty = conversationMessages.length === 0;
+  const conversationMessages = messages;
+  const isChatEmpty = messages.length === 0;
 
   const statusDotColor =
     aiConnection.tone === 'workspace'
@@ -894,7 +916,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
                 <button
                   type="button"
                   onClick={async () => {
-                    setMessages([defaultWelcomeMessage]);
+                    setMessagesForScope([]);
                     setAiErrorBanner('');
                     if (user?.uid && currentLab?.id) {
                       try {
@@ -1255,7 +1277,7 @@ Provide clear, well-structured Markdown. Use LaTeX ($...$) only when writing mat
                           letterSpacing: '-0.02em'
                         }}
                       >
-                        How can I help in the lab today?
+                        How can I help with {currentLab?.name || 'your lab'} today?
                       </h3>
                       <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', maxWidth: '420px', lineHeight: '1.5' }}>
                         Ask about protocols, buffer dilutions, OD kinetics, or formal vendor procurement emails for {currentLab?.name || 'your workspace'}.
