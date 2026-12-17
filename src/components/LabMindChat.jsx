@@ -518,7 +518,7 @@ export default function LabMindChat({ currentLab, user, role = 'student' }) {
     }
 
     return { personnelSummary, inventorySummary, bookingsSummary, sopsSummary, elnSummary, presenceSummary };
-  }, [currentLab?.id, currentLab?.name, user?.uid, user?.email, user?.displayName, userRole]);
+  }, [currentLab?.id, currentLab?.name, user, userRole]);
 
   // Handle Message Submission
   const handleSend = async (e, overridePrompt) => {
